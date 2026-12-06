@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Balladiator Academy</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon180.png">
+<link rel="apple-touch-icon" href="icon180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="영상분석">
+<meta name="theme-color" content="#0d0d0d">
+<style>
+/* VOICE: a coach's tool at courtside — fast, exact, no decoration
+   IDEA: a film-room jog/shuttle deck: frame counter, jog wheel, marks on a timeline
+   PICTURE: the clip itself, large, with a frame strip and timing marks under it
+   COLOUR+TYPE: gym-night black, hardwood orange accent, chalk white; Archivo wide numerals
+   LAYOUT: stage on top, counter + jog + transport below; tools in one scrolling row */
+:root{color-scheme:light dark;--bg:light-dark(#f4f3f0,#0d0d0d);--panel:light-dark(#fff,#171717);--line:light-dark(#d9d7d2,#2b2b2b);--ink:light-dark(#141414,#f2f2ef);--mute:light-dark(#5d5b57,#a3a29d);--acc:#E8742A;--acc2:#2BD45C}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,'Apple SD Gothic Neo','Noto Sans KR',system-ui,sans-serif;overflow-x:clip;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+button,select{font:inherit;color:inherit;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--panel);padding:0 12px;cursor:pointer;touch-action:manipulation}
+button:focus-visible,select:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+button.on{background:var(--acc);border-color:var(--acc);color:#111}
+.num{font-family:Archivo,sans-serif;font-variation-settings:'wdth' 118;font-variant-numeric:tabular-nums}
+@font-face{font-family:Archivo;src:url(archivo.woff2) format('woff2');font-weight:100 900;font-stretch:62% 125%;font-display:swap}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.top{display:flex;align-items:center;gap:8px;padding:12px;flex-wrap:wrap;background:#0d0d0d;color:#f2f2ef;border-bottom:3px solid var(--acc)}
+.top .brand{margin-right:auto;display:flex;flex-direction:column;gap:2px}
+.top .brand img{height:44px;width:auto;display:block}
+.top .brand span{font:600 11px/1 Archivo,sans-serif;font-variation-settings:'wdth' 120;color:#a3a29d}
+.file{position:relative;overflow:hidden;display:inline-flex;align-items:center}
+.file input{position:absolute;inset:0;opacity:0;font-size:16px;cursor:pointer}
+</style>
+<header class="top">
+  <h1 class="brand" style="margin:0"><img src="logo.png" alt="Balladiator Basketball Academy"></h1>
+  <label class="file" style="min-height:44px;border-radius:10px;background:var(--acc);color:#111;padding:0 14px;font-weight:700">영상 A 불러오기<input id="fA" type="file" accept="video/*"></label>
+  <label class="file" style="min-height:44px;border-radius:10px;border:1px solid #3a3a3a;background:#1b1b1b;color:#f2f2ef;padding:0 14px">비교 B<input id="fB" type="file" accept="video/*"></label>
+</header>
+
+<style>
+.stage{position:relative;display:flex;flex-direction:column;gap:6px;padding:0 8px;height:min(58vh,640px)}
+.zbar{position:absolute;right:16px;bottom:10px;z-index:5;display:flex;align-items:center;gap:4px;background:rgba(0,0,0,.7);border-radius:12px;padding:4px;color:#fff}
+.zbar button{min-width:44px;background:transparent;border:0;color:#fff;font-size:20px;font-weight:700;padding:0 8px}
+.zbar span{min-width:46px;text-align:center;font-size:14px}
+.zbar #bigX{display:none}
+body.big .top,body.big .marks,body.big .deck .row,body.big .deck .tools,body.big #scrub{display:none}
+body.big .stage{position:fixed;inset:0;height:auto;padding:calc(env(safe-area-inset-top) + 6px) 4px 200px;background:#000;z-index:40}
+body.big .deck{position:fixed;left:0;right:0;bottom:0;z-index:41;background:rgba(13,13,13,.94);color:#f2f2ef;padding-bottom:calc(env(safe-area-inset-bottom) + 10px)}
+body.big .zbar{bottom:210px}
+body.big .zbar #bigX{display:block}
+@media (orientation:landscape) and (min-width:700px){.stage.two{flex-direction:row}}
+.pane{position:relative;flex:1;background:#000;border-radius:12px;overflow:hidden;touch-action:none;border:2px solid transparent}
+.pane.act{border-color:var(--acc)}
+.pane.hide{display:none}
+.layer{position:absolute;left:0;top:0;transform-origin:0 0}
+.layer video,.layer canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.tag{position:absolute;left:8px;top:8px;z-index:2;background:rgba(0,0,0,.65);color:#fff;font-size:13px;padding:3px 8px;border-radius:6px;pointer-events:none}
+.empty{position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:#bdbcb7;padding:24px;font-size:15px;line-height:1.7;pointer-events:none}
+
+.ld{position:absolute;inset:0;z-index:3;display:none;place-items:center;background:rgba(0,0,0,.55);color:#fff;font-size:15px;pointer-events:none}
+.ld.on{display:grid}
+.empty b{display:block;font:800 30px/1.1 Archivo,sans-serif;font-variation-settings:'wdth' 120;color:#fff;margin-bottom:8px}
+</style>
+<section class="stage" id="stage">
+  <div class="pane act" id="pA"><span class="tag" id="tA">A</span><div class="ld" id="ldA">영상 불러오는 중…</div>
+    <div class="layer" id="lA"><video id="vA" playsinline muted preload="auto"></video><canvas id="cA"></canvas></div>
+    <div class="empty" id="eA"><div><b>한 프레임씩, 정확하게</b>아이폰으로 찍은 영상을 불러오세요.<br>영상은 업로드되지 않고 이 기기 안에서만 재생됩니다.<br><span style="color:#E8742A">원본 화질: '파일 선택'으로 불러오세요.</span><br>'사진 보관함'으로 고르면 iOS가 압축할 수 있습니다.</div></div>
+  </div>
+  <div class="pane hide" id="pB"><span class="tag" id="tB">B</span><div class="ld" id="ldB">영상 불러오는 중…</div>
+    <div class="layer" id="lB"><video id="vB" playsinline muted preload="auto"></video><canvas id="cB"></canvas></div>
+  </div>
+  <div class="zbar" role="group" aria-label="확대">
+    <button id="zOut" aria-label="축소">−</button><span id="zLv" class="num">1.0×</span><button id="zIn" aria-label="확대">+</button>
+    <button id="big" aria-label="크게 보기" style="font-size:15px">⤢ 크게</button><button id="bigX" aria-label="크게 보기 닫기" style="font-size:15px">✕ 닫기</button>
+  </div>
+</section>
+
+<style>
+.deck{padding:10px 12px 4px;display:flex;flex-direction:column;gap:10px}
+.read{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}
+.read .big{font-size:clamp(34px,10vw,48px);font-weight:800;line-height:1}
+.read .big small{font-size:15px;color:var(--mute);font-weight:500;margin-left:4px}
+.read .sub{color:var(--mute);font-size:14px}
+#scrub{width:100%;accent-color:var(--acc);height:28px}
+.jog{position:relative;height:52px;border-radius:12px;background:repeating-linear-gradient(90deg,var(--line) 0 2px,transparent 2px 12px),var(--panel);border:1px solid var(--line);touch-action:none;cursor:ew-resize;display:grid;place-items:center;color:var(--mute);font-size:13px;user-select:none;-webkit-user-select:none}
+.jog::after{content:"";position:absolute;left:50%;top:6px;bottom:6px;width:3px;margin-left:-1.5px;background:var(--acc);border-radius:2px}
+.row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.tr{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+.tr button{font-weight:700;font-size:15px}
+.tr #play{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.lbl{font-size:13px;color:var(--mute);margin-right:2px}
+.tools{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px;scrollbar-width:none}
+.tools>*{flex:none}
+</style>
+<section class="deck">
+  <div class="read">
+    <div class="big num" id="fNo">0<small>/ 0 f</small></div>
+    <div class="sub num" id="tNo">0.000 s</div>
+    <div class="sub" id="fpsInfo">FPS —</div>
+  </div>
+  <input id="scrub" type="range" min="0" max="0" step="1" value="0" aria-label="프레임 위치">
+  <div class="jog" id="jog" role="slider" aria-label="조그: 좌우로 드래그해 프레임 이동" tabindex="0">◀ 드래그해서 프레임 이동 ▶</div>
+  <div class="tr">
+    <button id="b10" aria-label="10프레임 뒤로" class="num">−10</button>
+    <button id="b1" aria-label="1프레임 뒤로" class="num">−1</button>
+    <button id="play" aria-label="재생/정지">▶</button>
+    <button id="f1" aria-label="1프레임 앞으로" class="num">+1</button>
+    <button id="f10" aria-label="10프레임 앞으로" class="num">+10</button>
+  </div>
+  <div class="row">
+    <span class="lbl">속도</span>
+    <button data-sp="0.1" class="num">0.1×</button><button data-sp="0.25" class="num">¼×</button><button data-sp="0.5" class="num">½×</button><button data-sp="1" class="num on">1×</button>
+    <label class="lbl" for="fpsSel" style="margin-left:auto">FPS</label>
+    <select id="fpsSel" aria-label="프레임레이트"><option value="auto">자동</option><option>24</option><option>25</option><option>30</option><option>60</option><option>120</option><option>240</option></select>
+  </div>
+  <div class="tools" aria-label="도구">
+    <button data-tool="none" class="on">✋ 이동·확대</button>
+    <button data-tool="line">직선</button>
+    <button data-tool="ang">각도</button>
+    <button data-tool="pen">펜</button>
+    <button id="undo">되돌리기</button>
+    <button id="clr">지우기</button>
+    <button id="flip">좌우반전</button>
+    <button id="rz">확대 초기화</button>
+  </div>
+  <div class="tools">
+    <button id="setA" class="num">A 지점</button><button id="setB" class="num">B 지점</button><button id="loop">구간반복</button>
+    <button id="link" disabled>A·B 동시 조작</button><button id="sync" disabled>현재 위치로 싱크</button>
+  </div>
+</section>
+
+<style>
+.marks{padding:6px 12px 28px}
+.marks h2{font:800 20px/1.1 Archivo,sans-serif;font-variation-settings:'wdth' 118;margin:8px 0 8px}
+.mrow{display:flex;gap:6px;flex-wrap:wrap}
+.list{display:flex;flex-direction:column;margin-top:10px;border-top:1px solid var(--line)}
+.it{display:grid;grid-template-columns:auto 1fr auto auto;gap:10px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}
+.it .dot{width:10px;height:10px;border-radius:50%;background:var(--acc)}
+.it .d{color:var(--acc);font-size:14px;white-space:nowrap;text-align:right}
+.it button{min-height:40px;padding:0 10px;font-size:14px}
+.note{color:var(--mute);font-size:13px;margin:12px 0 0}
+</style>
+<section class="marks">
+  <h2>타이밍 마커</h2>
+  <div class="mrow">
+    <select id="mName" aria-label="마커 이름"><option>Load</option><option>Dip</option><option>Set point</option><option>Release</option><option>Plant</option><option>Contact</option><option>Land</option><option>Mark</option></select>
+    <button id="addM" class="on">＋ 현재 프레임 마크</button>
+  </div>
+  <div class="list" id="mList"></div>
+  <p class="note">마커 사이 간격은 프레임 수와 ms로 표시됩니다. 예: Dip → Release 시간으로 슛 릴리스 속도를 비교하세요. 조그는 좌우 10px 드래그 = 1프레임, 단축키는 ← → (Shift 10프레임), Space 재생.</p>
+</section>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const STD=[24,25,30,48,50,60,120,240];
+const mk=k=>({k,ld:$('ld'+k),fpsP:null,v:$('v'+k),cv:$('c'+k),layer:$('l'+k),pane:$('p'+k),tag:$('t'+k),fps:30,auto:true,z:{s:1,x:0,y:0},fit:{w:0,h:0,x:0,y:0},shapes:[],marks:[],flip:false,off:0,url:null});
+const P={A:mk('A'),B:mk('B')};
+let act=P.A,tool='none',linked=false,loopOn=false,ab=[null,null],draft=null;
+
+const frames=p=>p.v.duration?Math.max(1,Math.floor(p.v.duration*p.fps)):0;
+const fIdx=p=>Math.floor(p.v.currentTime*p.fps+1e-3);
+const seekF=(p,n)=>{if(!p.v.duration)return;n=Math.max(0,Math.min(frames(p)-1,n));p.v.currentTime=(n+.3)/p.fps;};
+const targets=()=>linked&&P.B.v.duration&&P.A.v.duration?[P.A,P.B]:[act];
+
+// read the true frame rate from the MP4/MOV header (no playback needed)
+async function mp4fps(file){
+  const rd=async(o,n)=>new DataView(await file.slice(o,o+n).arrayBuffer());
+  const nm=(dv,o)=>String.fromCharCode(dv.getUint8(o),dv.getUint8(o+1),dv.getUint8(o+2),dv.getUint8(o+3));
+  let off=0,moov=null;
+  for(let i=0;i<64&&off+8<=file.size;i++){const h=await rd(off,16);let len=h.getUint32(0);const t=nm(h,4);
+    if(len===1)len=Number(h.getBigUint64(8));else if(len===0)len=file.size-off;
+    if(t==='moov'){if(len>80e6)return null;moov=await rd(off,len);break}
+    if(len<8)return null;off+=len}
+  if(!moov)return null;
+  const kids=(s,e,cb)=>{let o=s;while(o+8<=e){let l=moov.getUint32(o),hs=8;if(l===1){l=Number(moov.getBigUint64(o+8));hs=16}if(l<8||o+l>e)break;cb(nm(moov,o+4),o+hs,o+l);o+=l}};
+  let best=null;
+  kids(8,moov.byteLength,(t,s,e)=>{if(t!=='trak')return;let vide=false,ts=0,dur=0,cnt=0;
+    const walk=(s,e)=>kids(s,e,(t2,s2,e2)=>{
+      if(t2==='mdia'||t2==='minf'||t2==='stbl')walk(s2,e2);
+      else if(t2==='hdlr')vide=vide||nm(moov,s2+8)==='vide';
+      else if(t2==='mdhd'){if(moov.getUint8(s2)===1){ts=moov.getUint32(s2+20);dur=Number(moov.getBigUint64(s2+24))}else{ts=moov.getUint32(s2+12);dur=moov.getUint32(s2+16)}}
+      else if(t2==='stts'){const n=moov.getUint32(s2+4);for(let i=0;i<n;i++)cnt+=moov.getUint32(s2+8+i*8)}});
+    walk(s,e);if(vide&&ts&&dur&&cnt&&!best)best=cnt/(dur/ts)});
+  if(!best)return null;
+  const near=STD.find(f=>Math.abs(f-best)/f<0.03);return near||Math.round(best*100)/100;
+}
+function load(p,file){
+  if(!file)return;
+  if(p.url)URL.revokeObjectURL(p.url);
+  p.ld.classList.add('on');p.fpsP=mp4fps(file).catch(()=>null);p.url=URL.createObjectURL(file);p.v.src=p.url;p.shapes=[];p.marks=[];p.z={s:1,x:0,y:0};
+  if(p.k==='B'){P.B.pane.classList.remove('hide');$('stage').classList.add('two');$('link').disabled=false;$('sync').disabled=false;}
+  else $('eA').style.display='none';
+  p.tag.textContent=p.k+' · '+file.name.slice(0,22);
+  setAct(p);
+}
+$('fA').onchange=e=>load(P.A,e.target.files[0]);
+$('fB').onchange=e=>load(P.B,e.target.files[0]);
+
+function detect(p){
+  p.auto=true;
+  if(!('requestVideoFrameCallback' in HTMLVideoElement.prototype)){p.fps=30;ui();return;}
+  const ts=[];let last=null;
+  const cb=(now,m)=>{if(last!==null&&m.mediaTime>last)ts.push(m.mediaTime-last);last=m.mediaTime;
+    if(ts.length<14&&!p.v.paused)p.v.requestVideoFrameCallback(cb);else finish();};
+  const finish=()=>{p.v.pause();p.v.currentTime=.0001;
+    if(ts.length){const d=Math.min(...ts);const raw=1/d;p.fps=STD.reduce((a,b)=>Math.abs(b-raw)<Math.abs(a-raw)?b:a);}
+    else p.fps=30;ui();};
+  p.v.requestVideoFrameCallback(cb);
+  p.v.play().catch(()=>{p.fps=30;p.auto=false;ui();});
+  setTimeout(()=>{if(!p.v.paused&&ts.length<14)finish();},1500);
+}
+for(const p of Object.values(P)){
+  p.v.addEventListener('loadedmetadata',async()=>{layout(p);p.tag.textContent+=` · ${p.v.videoWidth}×${p.v.videoHeight}`;
+    if($('fpsSel').value!=='auto'&&p===act){p.fps=+$('fpsSel').value;p.auto=false;ui();return}
+    const f=await p.fpsP;if(f){p.fps=f;p.auto=true;ui();}else detect(p);});
+  ['loadeddata','seeked','canplay','playing'].forEach(ev=>p.v.addEventListener(ev,()=>p.ld.classList.remove('on')));
+  // iOS Safari loads no picture until a seek or play: nudge it so frame 0 appears
+  p.v.addEventListener('loadedmetadata',()=>{try{p.v.currentTime=0.001}catch(e){}
+    setTimeout(()=>{if(p.ld.classList.contains('on')&&p.v.paused){p.v.muted=true;p.v.play().then(()=>{p.v.pause();p.v.currentTime=0.001}).catch(()=>{});}},1200);
+    setTimeout(()=>p.ld.classList.remove('on'),6000);});p.v.addEventListener('error',()=>{p.ld.classList.remove('on');p.tag.textContent+=' · 재생할 수 없는 형식';});
+  p.v.addEventListener('seeked',ui);p.v.addEventListener('timeupdate',ui);
+  p.v.addEventListener('play',ui);p.v.addEventListener('pause',ui);
+  p.pane.addEventListener('pointerdown',()=>setAct(p),true);
+  new ResizeObserver(()=>layout(p)).observe(p.pane);
+}
+function setAct(p){act=p;for(const q of Object.values(P))q.pane.classList.toggle('act',q===p&&!P.B.pane.classList.contains('hide'));ui();}
+
+function layout(p){
+  const W=p.pane.clientWidth,H=p.pane.clientHeight,vw=p.v.videoWidth||16,vh=p.v.videoHeight||9;
+  const s=Math.min(W/vw,H/vh);p.fit={w:vw*s,h:vh*s,x:(W-vw*s)/2,y:(H-vh*s)/2};
+  xf(p);
+}
+// Zoom resizes the layer itself (no CSS scale), so the video and drawings are re-rendered at the zoomed size: sharp up to the clip's native resolution.
+function xf(p){const z=p.z,w=p.fit.w*z.s,h=p.fit.h*z.s;
+  p.layer.style.width=w+'px';p.layer.style.height=h+'px';
+  p.layer.style.transform=`translate(${p.fit.x+z.x}px,${p.fit.y+z.y}px)`;p.v.style.transform=p.flip?'scaleX(-1)':'';
+  const dpr=Math.min(devicePixelRatio||1,4096/Math.max(w,h,1));const cw=Math.round(w*dpr),ch=Math.round(h*dpr);
+  if(p.cv.width!==cw||p.cv.height!==ch){p.cv.width=cw;p.cv.height=ch;}
+  if(p===act)$('zLv').textContent=z.s.toFixed(1)+'×';draw(p);}
+function zoomTo(p,s,cx,cy){s=Math.max(1,Math.min(10,s));if(cx==null){cx=p.pane.clientWidth/2;cy=p.pane.clientHeight/2;}
+  const ox=cx-p.fit.x,oy=cy-p.fit.y,z=p.z;
+  p.z=s===1?{s:1,x:0,y:0}:{s,x:ox-(ox-z.x)*s/z.s,y:oy-(oy-z.y)*s/z.s};xf(p);}
+$('zIn').onclick=()=>zoomTo(act,act.z.s*1.5);$('zOut').onclick=()=>zoomTo(act,act.z.s/1.5);
+$('big').onclick=()=>{document.body.classList.add('big');};$('bigX').onclick=()=>{document.body.classList.remove('big');};
+for(const p of Object.values(P))p.pane.addEventListener('wheel',e=>{e.preventDefault();const r=p.pane.getBoundingClientRect();zoomTo(p,p.z.s*Math.exp(-e.deltaY/300),e.clientX-r.left,e.clientY-r.top);},{passive:false});
+
+function ui(){
+  const p=act,n=frames(p),i=Math.min(fIdx(p),Math.max(0,n-1));
+  $('fNo').innerHTML=`${i}<small>/ ${Math.max(0,n-1)} f</small>`;
+  $('tNo').textContent=(p.v.currentTime||0).toFixed(3)+' s'+(P.B.v.duration&&linked?`  ·  B ${fIdx(P.B)} f`:'');
+  $('fpsInfo').textContent=`${p.fps} fps${p.auto?' (자동)':''} · 1f = ${(1000/p.fps).toFixed(1)} ms`;
+  $('scrub').max=Math.max(0,n-1);$('scrub').value=i;
+  $('play').textContent=p.v.paused?'▶':'❚❚';
+  $('setA').textContent='A '+(ab[0]??'—');$('setB').textContent='B '+(ab[1]??'—');
+  $('flip').classList.toggle('on',p.flip);$('zLv').textContent=p.z.s.toFixed(1)+'×';
+  renderMarks();
+}
+
+function step(d){for(const p of targets()){p.v.pause();seekF(p,fIdx(p)+d);}}
+function hold(btn,d){let t1,t2;const stop=()=>{clearTimeout(t1);clearInterval(t2);};
+  btn.addEventListener('pointerdown',e=>{e.preventDefault();step(d);t1=setTimeout(()=>t2=setInterval(()=>step(d),90),380);});
+  ['pointerup','pointerleave','pointercancel'].forEach(ev=>btn.addEventListener(ev,stop));}
+hold($('b1'),-1);hold($('f1'),1);hold($('b10'),-10);hold($('f10'),10);
+$('play').onclick=()=>{const ts=targets();const go=act.v.paused;for(const p of ts)go?p.v.play().catch(()=>{}):p.v.pause();};
+$('scrub').oninput=e=>{const n=+e.target.value,d=n-fIdx(act);for(const p of targets()){p.v.pause();seekF(p,p===act?n:fIdx(p)+d);}};
+document.querySelectorAll('[data-sp]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-sp]').forEach(x=>x.classList.toggle('on',x===b));for(const p of Object.values(P))p.v.playbackRate=+b.dataset.sp;});
+$('fpsSel').onchange=async e=>{const v=e.target.value;if(v==='auto'){const f=act.fpsP&&await act.fpsP;if(f){act.fps=f;act.auto=true;ui();}else detect(act);}else{act.fps=+v;act.auto=false;ui();}};
+
+// jog
+{const j=$('jog');let x0=null,acc=0;
+ j.addEventListener('pointerdown',e=>{x0=e.clientX;acc=0;j.setPointerCapture(e.pointerId);for(const p of targets())p.v.pause();});
+ j.addEventListener('pointermove',e=>{if(x0===null)return;acc+=e.clientX-x0;x0=e.clientX;const n=Math.trunc(acc/10);if(n){acc-=n*10;step(n);}});
+ j.addEventListener('pointerup',()=>x0=null);j.addEventListener('pointercancel',()=>x0=null);
+ j.addEventListener('keydown',e=>{if(e.key==='ArrowLeft'){step(-1);e.preventDefault();}if(e.key==='ArrowRight'){step(1);e.preventDefault();}});}
+addEventListener('keydown',e=>{if(e.target.closest('select,input:not([type=range])'))return;
+  if(e.key==='ArrowRight'){step(e.shiftKey?10:1);e.preventDefault();}
+  else if(e.key==='ArrowLeft'){step(e.shiftKey?-10:-1);e.preventDefault();}
+  else if(e.key===' '){$('play').click();e.preventDefault();}});
+
+// A-B loop
+$('setA').onclick=()=>{ab[0]=fIdx(act);ui();};$('setB').onclick=()=>{ab[1]=fIdx(act);ui();};
+$('loop').onclick=()=>{loopOn=!loopOn;$('loop').classList.toggle('on',loopOn);};
+(function tick(){const p=act;if(loopOn&&ab[0]!==null&&ab[1]!==null&&!p.v.paused){const [a,b]=ab[0]<ab[1]?ab:[ab[1],ab[0]];
+  if(fIdx(p)>=b||fIdx(p)<a){const d=a-fIdx(p);for(const q of targets())seekF(q,q===p?a:fIdx(q)+d);}}
+  if(!p.v.paused)ui();requestAnimationFrame(tick);})();
+
+// compare
+$('link').onclick=()=>{linked=!linked;$('link').classList.toggle('on',linked);ui();};
+$('sync').onclick=()=>{linked=true;$('link').classList.add('on');for(const p of Object.values(P))seekF(p,fIdx(p));ui();};
+
+// tools
+document.querySelectorAll('[data-tool]').forEach(b=>b.onclick=()=>{tool=b.dataset.tool;draft=null;document.querySelectorAll('[data-tool]').forEach(x=>x.classList.toggle('on',x===b));draw(act);});
+$('undo').onclick=()=>{act.shapes.pop();draft=null;draw(act);};
+$('clr').onclick=()=>{act.shapes=[];draft=null;draw(act);};
+$('flip').onclick=()=>{act.flip=!act.flip;xf(act);ui();};
+$('rz').onclick=()=>{act.z={s:1,x:0,y:0};xf(act);};
+
+function toN(p,e){const r=p.cv.getBoundingClientRect();return [(e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height];}
+function angle(a,b,c){const v1=[a[0]-b[0],a[1]-b[1]],v2=[c[0]-b[0],c[1]-b[1]];
+  const ar=act.fit.w/act.fit.h;const d1=[v1[0]*ar,v1[1]],d2=[v2[0]*ar,v2[1]];
+  const cos=(d1[0]*d2[0]+d1[1]*d2[1])/(Math.hypot(...d1)*Math.hypot(...d2)||1);return Math.acos(Math.max(-1,Math.min(1,cos)))*180/Math.PI;}
+function draw(p){
+  const c=p.cv.getContext('2d'),W=p.cv.width,H=p.cv.height,u=W/p.fit.w/p.z.s;
+  c.clearRect(0,0,W,H);c.lineCap='round';c.lineJoin='round';
+  const all=p===act&&draft?[...p.shapes,draft]:p.shapes;
+  for(const s of all){const pt=s.p.map(q=>[q[0]*W,q[1]*H]);
+    c.strokeStyle=s.t==='pen'?'#2BD45C':'#E8742A';c.lineWidth=3*u;c.beginPath();
+    pt.forEach((q,i)=>i?c.lineTo(...q):c.moveTo(...q));c.stroke();
+    c.fillStyle='#fff';pt.forEach(q=>{if(s.t!=='pen'){c.beginPath();c.arc(q[0],q[1],5*u,0,7);c.fill();}});
+    if(s.t==='ang'&&s.p.length===3){const deg=angle(...s.p).toFixed(1)+'°';c.font=`700 ${18*u}px Archivo,sans-serif`;
+      const w=c.measureText(deg).width,x=pt[1][0]+12*u,y=pt[1][1]-12*u;c.fillStyle='rgba(0,0,0,.75)';c.fillRect(x-6*u,y-20*u,w+12*u,28*u);c.fillStyle='#fff';c.fillText(deg,x,y);}}
+}
+
+for(const p of Object.values(P)){
+  const pts=new Map();let pinch=null,pan=null;
+  p.pane.addEventListener('pointerdown',e=>{
+    p.pane.setPointerCapture(e.pointerId);
+    if(tool!=='none'&&p.v.duration){const q=toN(p,e);
+      if(tool==='line')draft={t:'line',p:[q,q]};
+      else if(tool==='pen')draft={t:'pen',p:[q]};
+      else{if(!draft)draft={t:'ang',p:[q]};else draft.p.push(q);if(draft.p.length===3){p.shapes.push(draft);draft=null;}}
+      draw(p);return;}
+    pts.set(e.pointerId,[e.clientX,e.clientY]);
+    if(pts.size===2){const [a,b]=[...pts.values()];pinch={d:Math.hypot(a[0]-b[0],a[1]-b[1]),s:p.z.s,x:p.z.x,y:p.z.y,cx:(a[0]+b[0])/2,cy:(a[1]+b[1])/2};pan=null;}
+    else pan={x:e.clientX,y:e.clientY,zx:p.z.x,zy:p.z.y};
+  });
+  p.pane.addEventListener('pointermove',e=>{
+    if(tool!=='none'){if(draft&&e.buttons){const q=toN(p,e);if(draft.t==='line')draft.p[1]=q;else if(draft.t==='pen')draft.p.push(q);draw(p);}return;}
+    if(!pts.has(e.pointerId))return;pts.set(e.pointerId,[e.clientX,e.clientY]);
+    if(pinch&&pts.size===2){const [a,b]=[...pts.values()],r=p.pane.getBoundingClientRect();
+      const s=Math.max(1,Math.min(10,pinch.s*Math.hypot(a[0]-b[0],a[1]-b[1])/pinch.d));
+      const ox=pinch.cx-r.left-p.fit.x,oy=pinch.cy-r.top-p.fit.y;
+      p.z={s,x:ox-(ox-pinch.x)*s/pinch.s+((a[0]+b[0])/2-pinch.cx),y:oy-(oy-pinch.y)*s/pinch.s+((a[1]+b[1])/2-pinch.cy)};xf(p);}
+    else if(pan&&p.z.s>1){p.z.x=pan.zx+e.clientX-pan.x;p.z.y=pan.zy+e.clientY-pan.y;xf(p);}
+  });
+  const up=e=>{pts.delete(e.pointerId);if(pts.size<2)pinch=null;if(!pts.size)pan=null;
+    if(draft&&draft.t!=='ang'){if(draft.t==='pen'?draft.p.length>1:true)p.shapes.push(draft);draft=null;draw(p);}};
+  p.pane.addEventListener('pointerup',up);p.pane.addEventListener('pointercancel',up);
+  let lastTap=0;p.pane.addEventListener('pointerup',()=>{if(tool!=='none')return;const t=Date.now();if(t-lastTap<300){p.z={s:1,x:0,y:0};xf(p);draw(p);}lastTap=t;});
+}
+
+// markers
+$('addM').onclick=()=>{const p=act;if(!p.v.duration)return;p.marks.push({n:$('mName').value,f:fIdx(p)});p.marks.sort((a,b)=>a.f-b.f);ui();};
+function renderMarks(){
+  const p=act,L=$('mList');
+  if(!p.marks.length){L.innerHTML='<p class="note">아직 마커가 없습니다. 동작 시점(예: Dip, Release)에서 ＋ 버튼을 누르세요.</p>';return;}
+  const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+  L.innerHTML=p.marks.map((m,i)=>{const prev=p.marks[i-1];const d=prev?m.f-prev.f:null;
+    return `<div class="it"><span class="dot"></span><span><b>${esc(m.n)}</b> <span class="num" style="color:var(--mute);font-size:14px">f${m.f} · ${(m.f/p.fps).toFixed(3)}s</span></span>
+    <span class="d num">${d===null?'':'+'+d+'f · '+Math.round(d*1000/p.fps)+'ms'}</span>
+    <span><button data-go="${i}">이동</button> <button data-del="${i}" aria-label="삭제">✕</button></span></div>`;}).join('')+
+    (p.marks.length>1?`<div class="it"><span></span><b>처음 → 끝</b><span class="d num">${p.marks.at(-1).f-p.marks[0].f}f · ${Math.round((p.marks.at(-1).f-p.marks[0].f)*1000/p.fps)}ms</span><span></span></div>`:'');
+}
+$('mList').onclick=e=>{const g=e.target.closest('[data-go]'),d=e.target.closest('[data-del]');
+  if(g){const n=act.marks[+g.dataset.go].f,dd=n-fIdx(act);for(const p of targets()){p.v.pause();seekF(p,p===act?n:fIdx(p)+dd);}}
+  if(d){act.marks.splice(+d.dataset.del,1);ui();}};
+
+ui();
+if('serviceWorker' in navigator&&location.protocol==='https:'&&!location.hostname.endsWith('claude.ai')&&!location.hostname.endsWith('claudeusercontent.com'))navigator.serviceWorker.register('sw.js').catch(()=>{});
+}
+</script>
+</body>
+</html>
