@@ -1,0 +1,33 @@
+name: Deploy apps
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unzip apps
+        run: |
+          ZIP=$(ls -t *.zip | head -1)
+          unzip -o "$ZIP" -d out
+          DIR=$(dirname "$(find out -name index.html -path '*attendance*' | head -1)")/..
+          mkdir -p site && cp -r "$DIR"/. site/
+          ls -R site | head -50
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deployment
+        uses: actions/deploy-pages@v4
