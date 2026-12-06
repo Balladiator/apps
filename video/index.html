@@ -170,7 +170,34 @@ let act=P.A,tool='none',linked=false,loopOn=false,ab=[null,null],draft=null;
 const frames=p=>p.v.duration?Math.max(1,Math.floor(p.v.duration*p.fps)):0;
 const fIdx=p=>Math.floor((p.target??p.v.currentTime)*p.fps+1e-3);
 // one seek at a time: rapid taps keep only the latest target (4K HEVC seeks are slow on iPhone)
-const seekF=(p,n)=>{if(!p.v.duration)return;n=Math.max(0,Math.min(frames(p)-1,n));p.target=(n+.3)/p.fps;if(!p.v.seeking)p.v.currentTime=p.target;};
+const seekF=(p,n)=>{if(!p.v.duration)return;n=Math.max(0,Math.min(frames(p)-1,n));p.target=(n+.3)/p.fps;showCached(p,n);if(!p.v.seeking)p.v.currentTime=p.target;};
+/* frame cache: a hidden second video decodes frames around the current one in the background,
+   stored as small JPEGs, so stepping shows the frame at once instead of waiting for a 4K seek */
+const CF=60,CB=30,CMAX=220;
+function showCached(p,n){const b=p.cache&&p.cache.get(n);if(!b||!p.v.paused)return;
+  createImageBitmap(b).then(bm=>{if(Math.floor((p.target??p.v.currentTime)*p.fps+1e-3)!==n){bm.close&&bm.close();return}
+    const c=p.fc;c.getContext('2d').drawImage(bm,0,0,c.width,c.height);c.classList.add('on');bm.close&&bm.close()}).catch(()=>{})}
+function prefetchSoon(p){clearTimeout(p.pfT);p.pfT=setTimeout(()=>prefetch(p),250)}
+async function prefetch(p){
+  if(!p.pv||p.pfBusy||!p.v.duration||!p.v.paused)return;p.pfBusy=true;const run=p.pfRun=(p.pfRun||0)+1;
+  try{const pv=p.pv;if(pv.readyState<1)await new Promise(r=>{pv.addEventListener('loadedmetadata',r,{once:true});setTimeout(r,3000)});
+    const c=document.createElement('canvas'),cx=c.getContext('2d'),N=frames(p);
+    const sc=Math.min(1,1280/Math.max(p.v.videoWidth||1280,p.v.videoHeight||720));c.width=Math.round((p.v.videoWidth||1280)*sc);c.height=Math.round((p.v.videoHeight||720)*sc);
+    while(true){
+      if(run!==p.pfRun||!p.v.paused)break;
+      const ctr=fIdx(p),order=[];for(let i=0;i<=CF;i++)order.push(ctr+i);for(let i=1;i<=CB;i++)order.push(ctr-i);
+      const n=order.find(f=>f>=0&&f<N&&!p.cache.has(f));if(n==null)break;
+      pv.currentTime=(n+.3)/p.fps;
+      const ok=await new Promise(r=>{const t=setTimeout(()=>r(false),4000);pv.addEventListener('seeked',()=>{clearTimeout(t);r(true)},{once:true})});
+      if(!ok)break;
+      cx.drawImage(pv,0,0,c.width,c.height);
+      const blob=await new Promise(r=>c.toBlob(r,'image/jpeg',0.82));if(blob)p.cache.set(n,blob);
+      if(p.cache.size>CMAX){const cur=fIdx(p);let far=null,fd=-1;for(const k of p.cache.keys()){const d=Math.abs(k-cur);if(d>fd){fd=d;far=k}}p.cache.delete(far)}
+      if(p===act&&p.cache.size%5===0)ui();
+    }}catch(e){}
+  p.pfBusy=false;if(p===act)ui();
+  if(run===p.pfRun&&p.v.paused){const ctr=fIdx(p);const N=frames(p);for(let i=-CB;i<=CF;i++){const f=ctr+i;if(f>=0&&f<N&&!p.cache.has(f)){prefetchSoon(p);break}}}
+}
 // paused frames are drawn onto a canvas, because iOS Safari often leaves a paused <video> unrepainted after a seek
 function paint(p){const v=p.v;if(!v.paused||!v.videoWidth){p.fc.classList.remove('on');return}
   const c=p.fc,cx=c.getContext('2d');try{cx.drawImage(v,0,0,c.width,c.height);c.classList.add('on')}catch(e){c.classList.remove('on')}}
@@ -201,7 +228,9 @@ async function mp4fps(file){
 function load(p,file){
   if(!file)return;
   if(p.url)URL.revokeObjectURL(p.url);
-  p.ld.classList.add('on');p.fpsP=mp4fps(file).catch(()=>null);p.url=URL.createObjectURL(file);p.v.src=p.url;p.shapes=[];p.marks=[];p.z={s:1,x:0,y:0};
+  p.ld.classList.add('on');p.fpsP=mp4fps(file).catch(()=>null);p.url=URL.createObjectURL(file);p.v.src=p.url;p.cache=new Map();p.pfRun=(p.pfRun||0)+1;
+  if(!p.pv){p.pv=document.createElement('video');p.pv.muted=true;p.pv.playsInline=true;p.pv.setAttribute('playsinline','');p.pv.preload='auto';p.pv.setAttribute('aria-hidden','true');p.pv.style.cssText='position:absolute;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none';p.pane.appendChild(p.pv);}
+  p.pv.src=p.url;p.shapes=[];p.marks=[];p.z={s:1,x:0,y:0};
   if(p.k==='B'){P.B.pane.classList.remove('hide');$('stage').classList.add('two');$('link').disabled=false;$('sync').disabled=false;}
   else $('eA').style.display='none';
   p.tag.textContent=p.k+' · '+file.name.slice(0,22);
@@ -232,8 +261,8 @@ for(const p of Object.values(P)){
   p.v.addEventListener('loadedmetadata',()=>{try{p.v.currentTime=0.001}catch(e){}
     setTimeout(()=>{if(p.ld.classList.contains('on')&&p.v.paused){p.v.muted=true;p.v.play().then(()=>{p.v.pause();p.v.currentTime=0.001}).catch(()=>{});}},1200);
     setTimeout(()=>p.ld.classList.remove('on'),6000);});p.v.addEventListener('error',()=>{p.ld.classList.remove('on');p.tag.textContent+=' · 재생할 수 없는 형식';});
-  p.v.addEventListener('seeked',()=>{if(p.target!=null&&Math.abs(p.v.currentTime-p.target)>0.4/p.fps){p.v.currentTime=p.target;return}p.target=null;paint(p);ui();});
-  p.v.addEventListener('play',()=>p.fc.classList.remove('on'));p.v.addEventListener('pause',()=>setTimeout(()=>paint(p),60));p.v.addEventListener('loadeddata',()=>paint(p));p.v.addEventListener('timeupdate',ui);
+  p.v.addEventListener('seeked',()=>{if(p.target!=null&&Math.abs(p.v.currentTime-p.target)>0.4/p.fps){p.v.currentTime=p.target;return}p.target=null;paint(p);ui();prefetchSoon(p);});
+  p.v.addEventListener('play',()=>p.fc.classList.remove('on'));p.v.addEventListener('pause',()=>{setTimeout(()=>paint(p),60);prefetchSoon(p)});p.v.addEventListener('play',()=>{p.pfRun=(p.pfRun||0)+1});p.v.addEventListener('loadeddata',()=>paint(p));p.v.addEventListener('timeupdate',ui);
   p.v.addEventListener('play',ui);p.v.addEventListener('pause',ui);
   p.pane.addEventListener('pointerdown',()=>setAct(p),true);
   new ResizeObserver(()=>layout(p)).observe(p.pane);
@@ -264,7 +293,7 @@ function ui(){
   const p=act,n=frames(p),i=Math.min(fIdx(p),Math.max(0,n-1));
   $('fNo').innerHTML=`${i}<small>/ ${Math.max(0,n-1)} f</small>`;
   $('tNo').textContent=(p.v.currentTime||0).toFixed(3)+' s'+(P.B.v.duration&&linked?`  ·  B ${fIdx(P.B)} f`:'');
-  $('fpsInfo').textContent=`${p.fps} fps${p.auto?' (자동)':''} · 1f = ${(1000/p.fps).toFixed(1)} ms`;
+  $('fpsInfo').textContent=`${p.fps} fps${p.auto?' (자동)':''} · 1f = ${(1000/p.fps).toFixed(1)} ms${p.cache&&p.cache.size?` · 준비 ${p.cache.size}f`:''}`;
   $('scrub').max=Math.max(0,n-1);$('scrub').value=i;
   $('play').textContent=p.v.paused?'▶':'❚❚';
   $('setA').textContent='A '+(ab[0]??'—');$('setB').textContent='B '+(ab[1]??'—');
