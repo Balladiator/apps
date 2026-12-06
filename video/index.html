@@ -58,6 +58,7 @@ body.big .zbar{bottom:210px}
 body.big .zbar #bigX{display:block}
 @media (orientation:landscape) and (min-width:700px){.stage.two{flex-direction:row}}
 .pane{position:relative;flex:1;background:#000;border-radius:12px;overflow:hidden;touch-action:none;border:2px solid transparent}
+.layer .fc{display:none;pointer-events:none}.layer .fc.on{display:block}
 .pane.act{border-color:var(--acc)}
 .pane.hide{display:none}
 .layer{position:absolute;left:0;top:0;transform-origin:0 0}
@@ -71,11 +72,11 @@ body.big .zbar #bigX{display:block}
 </style>
 <section class="stage" id="stage">
   <div class="pane act" id="pA"><span class="tag" id="tA">A</span><div class="ld" id="ldA">영상 불러오는 중…</div>
-    <div class="layer" id="lA"><video id="vA" playsinline muted preload="auto"></video><canvas id="cA"></canvas></div>
+    <div class="layer" id="lA"><video id="vA" playsinline muted preload="auto"></video><canvas class="fc" id="kA" aria-hidden="true"></canvas><canvas id="cA"></canvas></div>
     <div class="empty" id="eA"><div><b>한 프레임씩, 정확하게</b>아이폰으로 찍은 영상을 불러오세요.<br>영상은 업로드되지 않고 이 기기 안에서만 재생됩니다.<br><span style="color:#E8742A">원본 화질: '파일 선택'으로 불러오세요.</span><br>'사진 보관함'으로 고르면 iOS가 압축할 수 있습니다.</div></div>
   </div>
   <div class="pane hide" id="pB"><span class="tag" id="tB">B</span><div class="ld" id="ldB">영상 불러오는 중…</div>
-    <div class="layer" id="lB"><video id="vB" playsinline muted preload="auto"></video><canvas id="cB"></canvas></div>
+    <div class="layer" id="lB"><video id="vB" playsinline muted preload="auto"></video><canvas class="fc" id="kB" aria-hidden="true"></canvas><canvas id="cB"></canvas></div>
   </div>
   <div class="zbar" role="group" aria-label="확대">
     <button id="zOut" aria-label="축소">−</button><span id="zLv" class="num">1.0×</span><button id="zIn" aria-label="확대">+</button>
@@ -162,13 +163,17 @@ body.big .zbar #bigX{display:block}
 {
 const $=id=>document.getElementById(id);
 const STD=[24,25,30,48,50,60,120,240];
-const mk=k=>({k,ld:$('ld'+k),fpsP:null,v:$('v'+k),cv:$('c'+k),layer:$('l'+k),pane:$('p'+k),tag:$('t'+k),fps:30,auto:true,z:{s:1,x:0,y:0},fit:{w:0,h:0,x:0,y:0},shapes:[],marks:[],flip:false,off:0,url:null});
+const mk=k=>({k,fc:$('k'+k),target:null,ld:$('ld'+k),fpsP:null,v:$('v'+k),cv:$('c'+k),layer:$('l'+k),pane:$('p'+k),tag:$('t'+k),fps:30,auto:true,z:{s:1,x:0,y:0},fit:{w:0,h:0,x:0,y:0},shapes:[],marks:[],flip:false,off:0,url:null});
 const P={A:mk('A'),B:mk('B')};
 let act=P.A,tool='none',linked=false,loopOn=false,ab=[null,null],draft=null;
 
 const frames=p=>p.v.duration?Math.max(1,Math.floor(p.v.duration*p.fps)):0;
-const fIdx=p=>Math.floor(p.v.currentTime*p.fps+1e-3);
-const seekF=(p,n)=>{if(!p.v.duration)return;n=Math.max(0,Math.min(frames(p)-1,n));p.v.currentTime=(n+.3)/p.fps;};
+const fIdx=p=>Math.floor((p.target??p.v.currentTime)*p.fps+1e-3);
+// one seek at a time: rapid taps keep only the latest target (4K HEVC seeks are slow on iPhone)
+const seekF=(p,n)=>{if(!p.v.duration)return;n=Math.max(0,Math.min(frames(p)-1,n));p.target=(n+.3)/p.fps;if(!p.v.seeking)p.v.currentTime=p.target;};
+// paused frames are drawn onto a canvas, because iOS Safari often leaves a paused <video> unrepainted after a seek
+function paint(p){const v=p.v;if(!v.paused||!v.videoWidth){p.fc.classList.remove('on');return}
+  const c=p.fc,cx=c.getContext('2d');try{cx.drawImage(v,0,0,c.width,c.height);c.classList.add('on')}catch(e){c.classList.remove('on')}}
 const targets=()=>linked&&P.B.v.duration&&P.A.v.duration?[P.A,P.B]:[act];
 
 // read the true frame rate from the MP4/MOV header (no playback needed)
@@ -227,7 +232,8 @@ for(const p of Object.values(P)){
   p.v.addEventListener('loadedmetadata',()=>{try{p.v.currentTime=0.001}catch(e){}
     setTimeout(()=>{if(p.ld.classList.contains('on')&&p.v.paused){p.v.muted=true;p.v.play().then(()=>{p.v.pause();p.v.currentTime=0.001}).catch(()=>{});}},1200);
     setTimeout(()=>p.ld.classList.remove('on'),6000);});p.v.addEventListener('error',()=>{p.ld.classList.remove('on');p.tag.textContent+=' · 재생할 수 없는 형식';});
-  p.v.addEventListener('seeked',ui);p.v.addEventListener('timeupdate',ui);
+  p.v.addEventListener('seeked',()=>{if(p.target!=null&&Math.abs(p.v.currentTime-p.target)>0.4/p.fps){p.v.currentTime=p.target;return}p.target=null;paint(p);ui();});
+  p.v.addEventListener('play',()=>p.fc.classList.remove('on'));p.v.addEventListener('pause',()=>setTimeout(()=>paint(p),60));p.v.addEventListener('loadeddata',()=>paint(p));p.v.addEventListener('timeupdate',ui);
   p.v.addEventListener('play',ui);p.v.addEventListener('pause',ui);
   p.pane.addEventListener('pointerdown',()=>setAct(p),true);
   new ResizeObserver(()=>layout(p)).observe(p.pane);
@@ -242,7 +248,8 @@ function layout(p){
 // Zoom resizes the layer itself (no CSS scale), so the video and drawings are re-rendered at the zoomed size: sharp up to the clip's native resolution.
 function xf(p){const z=p.z,w=p.fit.w*z.s,h=p.fit.h*z.s;
   p.layer.style.width=w+'px';p.layer.style.height=h+'px';
-  p.layer.style.transform=`translate(${p.fit.x+z.x}px,${p.fit.y+z.y}px)`;p.v.style.transform=p.flip?'scaleX(-1)':'';
+  p.layer.style.transform=`translate(${p.fit.x+z.x}px,${p.fit.y+z.y}px)`;p.v.style.transform=p.fc.style.transform=p.flip?'scaleX(-1)':'';
+  {const vw=p.v.videoWidth||w,vh=p.v.videoHeight||h,k=Math.min(1,2048/Math.max(w*(devicePixelRatio||1),h*(devicePixelRatio||1)))*(devicePixelRatio||1);const fw=Math.round(Math.min(vw,w*k)),fh=Math.round(Math.min(vh,h*k));if(p.fc.width!==fw||p.fc.height!==fh){p.fc.width=fw;p.fc.height=fh;paint(p);}}
   const dpr=Math.min(devicePixelRatio||1,4096/Math.max(w,h,1));const cw=Math.round(w*dpr),ch=Math.round(h*dpr);
   if(p.cv.width!==cw||p.cv.height!==ch){p.cv.width=cw;p.cv.height=ch;}
   if(p===act)$('zLv').textContent=z.s.toFixed(1)+'×';draw(p);}
