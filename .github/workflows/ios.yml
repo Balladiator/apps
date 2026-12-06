@@ -1,0 +1,43 @@
+name: Build iOS app
+on:
+  push:
+    branches: [main]
+    paths: ['ios/**', '.github/workflows/ios.yml']
+  workflow_dispatch:
+concurrency:
+  group: ios
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: App icon and logo
+        working-directory: ios
+        run: |
+          set -e
+          mkdir -p Resources/Assets.xcassets/AppIcon.appiconset
+          curl -fsSL https://balladiator.github.io/apps/video/icon512.png -o /tmp/icon.png
+          sips -z 1024 1024 /tmp/icon.png --out Resources/Assets.xcassets/AppIcon.appiconset/icon.png
+          curl -fsSL https://balladiator.github.io/apps/video/logo.png -o Resources/logo.png
+          echo '{"info":{"author":"xcode","version":1}}' > Resources/Assets.xcassets/Contents.json
+          echo '{"images":[{"filename":"icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}' > Resources/Assets.xcassets/AppIcon.appiconset/Contents.json
+      - name: Generate Xcode project
+        working-directory: ios
+        run: brew install xcodegen && xcodegen generate
+      - name: Build (unsigned)
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild -version
+          xcodebuild -project BalladiatorPlayer.xcodeproj -target BalladiatorPlayer -configuration Release -sdk iphoneos \
+            SYMROOT=$PWD/build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tee build.log | grep -E "error:|warning: unre|BUILD" || true
+          test -d build/Release-iphoneos/BalladiatorPlayer.app || { grep -E "error" build.log | head -60; exit 1; }
+          mkdir -p Payload && cp -R build/Release-iphoneos/BalladiatorPlayer.app Payload/
+          zip -qr BalladiatorPlayer.ipa Payload
+          ls -la BalladiatorPlayer.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BalladiatorPlayer-ipa
+          path: ios/BalladiatorPlayer.ipa
+          retention-days: 30
