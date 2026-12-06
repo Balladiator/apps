@@ -18,13 +18,14 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
-      - name: Unzip apps
+      - name: Build site from zip + loose files
         run: |
           ZIP=$(ls -t *.zip | head -1)
           unzip -o "$ZIP" -d out
           DIR=$(dirname "$(find out -name index.html -path '*attendance*' | head -1)")/..
           mkdir -p site && cp -r "$DIR"/. site/
-          ls -R site | head -50
+          for d in attendance video; do if [ -d "$d" ]; then mkdir -p "site/$d" && cp -r "$d"/. "site/$d/"; fi; done
+          ls -R site | head -60
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
