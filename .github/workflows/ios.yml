@@ -4,6 +4,8 @@ on:
     branches: [main]
     paths: ['ios/**', '.github/workflows/ios.yml']
   workflow_dispatch:
+permissions:
+  contents: write
 concurrency:
   group: ios
   cancel-in-progress: true
@@ -41,3 +43,10 @@ jobs:
           name: BalladiatorPlayer-ipa
           path: ios/BalladiatorPlayer.ipa
           retention-days: 30
+      - name: Publish to release (ios-latest)
+        working-directory: ios
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view ios-latest -R ${{ github.repository }} >/dev/null 2>&1 || gh release create ios-latest -R ${{ github.repository }} --title "Balladiator Player (latest)" --notes "Auto-built unsigned ipa for AltStore/SideStore"
+          gh release upload ios-latest BalladiatorPlayer.ipa -R ${{ github.repository }} --clobber
