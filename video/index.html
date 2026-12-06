@@ -164,15 +164,17 @@ body.big .zbar #bigX{display:block}
 const $=id=>document.getElementById(id);
 const STD=[24,25,30,48,50,60,120,240];
 const mk=k=>({k,fc:$('k'+k),target:null,ld:$('ld'+k),fpsP:null,v:$('v'+k),cv:$('c'+k),layer:$('l'+k),pane:$('p'+k),tag:$('t'+k),fps:30,auto:true,z:{s:1,x:0,y:0},fit:{w:0,h:0,x:0,y:0},shapes:[],marks:[],flip:false,off:0,url:null});
-const P={A:mk('A'),B:mk('B')};
+const P={A:mk('A'),B:mk('B')};window.__P=P;
 let act=P.A,tool='none',linked=false,loopOn=false,ab=[null,null],draft=null;
 
-const frames=p=>p.v.duration?Math.max(1,Math.floor(p.v.duration*p.fps)):0;
-const fIdx=p=>p.want!=null?Math.floor(p.want*p.fps+1e-3):(p.v.paused&&p.lastN!=null?p.lastN:Math.floor(p.v.currentTime*p.fps+1e-3));
+const FE=p=>p.fe&&!p.fe.dead?p.fe:null;
+const frames=p=>FE(p)?p.fe.n:p.v.duration?Math.max(1,Math.floor(p.v.duration*p.fps)):0;
+const fIdx=p=>FE(p)?(p.v.paused?p.cur:p.fe.idxAt(p.mt??p.v.currentTime)):p.want!=null?Math.floor(p.want*p.fps+1e-3):(p.v.paused&&p.lastN!=null?p.lastN:Math.floor(p.v.currentTime*p.fps+1e-3));
 // one seek at a time: rapid taps keep only the latest target (4K HEVC seeks are slow on iPhone)
 // seek engine: one seek in flight; the newest wanted position wins; never re-seeks to "correct" the
 // position (iPhone clips have uneven frame times, so exact matching looped forever); watchdog unsticks it
-const seekF=(p,n)=>{if(!p.v.duration)return;n=Math.max(0,Math.min(frames(p)-1,n));p.want=(n+.3)/p.fps;p.lastN=n;showCached(p,n);if(!p.busy)go(p);};
+const seekF=(p,n)=>{if(FE(p)){n=Math.max(0,Math.min(p.fe.n-1,n));if(!p.v.paused){p.v.currentTime=p.fe.pts[n];return}p.cur=n;p.fe.show(n);ui();return}
+  if(!p.v.duration)return;n=Math.max(0,Math.min(frames(p)-1,n));p.want=(n+.3)/p.fps;p.lastN=n;showCached(p,n);if(!p.busy)go(p);};
 function go(p){p.busy=true;p.sent=p.want;clearTimeout(p.wd);p.wd=setTimeout(()=>{p.busy=false;if(p.want!=null&&p.want!==p.sent)go(p);else{p.want=null;paint(p);ui();}},1500);
   try{p.v.currentTime=p.sent}catch(e){p.busy=false}}
 function seekDone(p){clearTimeout(p.wd);p.busy=false;if(p.want!=null&&p.want!==p.sent){go(p);return}p.want=null;paint(p);ui();}
@@ -183,7 +185,7 @@ function showCached(p,n){const b=p.cache&&p.cache.get(n);if(!b||!p.v.paused)retu
   createImageBitmap(b).then(bm=>{if(fIdx(p)!==n){bm.close&&bm.close();return}
     const c=p.fc;c.getContext('2d').drawImage(bm,0,0,c.width,c.height);c.classList.add('on');bm.close&&bm.close()}).catch(()=>{})}
 function prefetchSoon(p){}
-function paint(p){const v=p.v;if(!v.paused||!v.videoWidth||p.busy){if(!v.paused)p.fc.classList.remove('on');return}
+function paint(p){if(FE(p)){if(p.v.paused&&p.cur!=null)p.fe.show(p.cur);return}const v=p.v;if(!v.paused||!v.videoWidth||p.busy){if(!v.paused)p.fc.classList.remove('on');return}
   const c=p.fc,cx=c.getContext('2d',{willReadFrequently:true});
   try{cx.drawImage(v,0,0,c.width,c.height);
     const d=cx.getImageData(c.width>>2,c.height>>2,8,8).data,e=cx.getImageData((c.width*3)>>2,(c.height*3)>>2,8,8).data;let sum=0;for(let k=0;k<d.length;k+=4)sum+=d[k]+d[k+1]+d[k+2]+e[k]+e[k+1]+e[k+2];
@@ -193,6 +195,99 @@ function paint(p){const v=p.v;if(!v.paused||!v.videoWidth||p.busy){if(!v.paused)
   }catch(err){c.classList.remove('on')}}
 const targets=()=>linked&&P.B.v.duration&&P.A.v.duration?[P.A,P.B]:[act];
 
+// ===== frame engine: reads the file's own sample table and decodes exact frames with WebCodecs.
+// Used while paused (stepping, jog, scrub). The <video> element is only used for normal playback.
+async function mp4index(file){
+  const rd=async(o,n)=>new DataView(await file.slice(o,o+n).arrayBuffer());
+  const nm=(dv,o)=>String.fromCharCode(dv.getUint8(o),dv.getUint8(o+1),dv.getUint8(o+2),dv.getUint8(o+3));
+  let off=0,M=null;
+  for(let i=0;i<64&&off+8<=file.size;i++){const h=await rd(off,16);let len=h.getUint32(0);const t=nm(h,4);
+    if(len===1)len=Number(h.getBigUint64(8));else if(len===0)len=file.size-off;
+    if(t==='moov'){if(len>120e6)return null;M=await rd(off,len);break}
+    if(len<8)return null;off+=len}
+  if(!M)return null;
+  const kids=(s,e,cb)=>{let o=s;while(o+8<=e){let l=M.getUint32(o),hs=8;if(l===1){l=Number(M.getBigUint64(o+8));hs=16}if(l<8||o+l>e)break;cb(nm(M,o+4),o+hs,o+l);o+=l}};
+  let out=null;
+  kids(8,M.byteLength,(t,s,e)=>{if(t!=='trak'||out)return;const T={};
+    const walk=(s,e)=>kids(s,e,(t2,s2,e2)=>{
+      if(t2==='mdia'||t2==='minf'||t2==='stbl'||t2==='edts')walk(s2,e2);else if(!T[t2])T[t2]=[s2,e2];});
+    walk(s,e);
+    if(!T.hdlr||nm(M,T.hdlr[0]+8)!=='vide'||!T.stsd||!T.mdhd)return;
+    const md=T.mdhd[0],ts=M.getUint8(md)===1?M.getUint32(md+20):M.getUint32(md+12);
+    // sample entry + codec config
+    const se=T.stsd[0]+8,etype=nm(M,se+4),eEnd=se+M.getUint32(se);
+    const W=M.getUint16(se+8+24),H=M.getUint16(se+8+26);let cfg=null,ctype=null;
+    kids(se+8+78,eEnd,(t3,s3,e3)=>{if(t3==='avcC'||t3==='hvcC'){cfg=new Uint8Array(M.buffer,M.byteOffset+s3,e3-s3).slice();ctype=t3}});
+    if(!cfg)return;
+    const hx=v=>v.toString(16).padStart(2,'0');let codec;
+    if(ctype==='avcC')codec=etype+'.'+hx(cfg[1])+hx(cfg[2])+hx(cfg[3]);
+    else{const sp=cfg[1]>>6,tier=(cfg[1]>>5)&1,pi=cfg[1]&31;let cf=((cfg[2]<<24)|(cfg[3]<<16)|(cfg[4]<<8)|cfg[5])>>>0,r=0;
+      for(let i=0;i<32;i++){r=(r<<1)|(cf&1);cf>>>=1}r>>>=0;
+      const con=[...cfg.slice(6,12)];while(con.length&&!con[con.length-1])con.pop();
+      codec=etype+'.'+(['','A','B','C'][sp])+pi+'.'+r.toString(16)+'.'+(tier?'H':'L')+cfg[12]+con.map(b=>'.'+b.toString(16)).join('');}
+    // tables
+    const n=M.getUint32(T.stsz[0]+8),fixed=M.getUint32(T.stsz[0]+4);
+    const size=new Uint32Array(n);for(let i=0;i<n;i++)size[i]=fixed||M.getUint32(T.stsz[0]+12+i*4);
+    const dts=new Float64Array(n);{let p=T.stts[0],c=M.getUint32(p+4),k=0,t=0;for(let j=0;j<c;j++){const cnt=M.getUint32(p+8+j*8),d=M.getUint32(p+12+j*8);for(let q=0;q<cnt&&k<n;q++){dts[k++]=t;t+=d}}}
+    const cts=Float64Array.from(dts);if(T.ctts){let p=T.ctts[0],v=M.getUint8(p),c=M.getUint32(p+4),k=0;for(let j=0;j<c;j++){const cnt=M.getUint32(p+8+j*8),o=v?M.getInt32(p+12+j*8):M.getUint32(p+12+j*8);for(let q=0;q<cnt&&k<n;q++)cts[k++]+=o}}
+    const key=new Uint8Array(n);if(T.stss){const p=T.stss[0],c=M.getUint32(p+4);for(let j=0;j<c;j++){const x=M.getUint32(p+8+j*4)-1;if(x<n)key[x]=1}}else key.fill(1);
+    const co=[];if(T.stco){const p=T.stco[0],c=M.getUint32(p+4);for(let j=0;j<c;j++)co.push(M.getUint32(p+8+j*4))}
+    else if(T.co64){const p=T.co64[0],c=M.getUint32(p+4);for(let j=0;j<c;j++)co.push(Number(M.getBigUint64(p+8+j*8)))}
+    const ofs=new Float64Array(n);{const p=T.stsc[0],c=M.getUint32(p+4),E=[];for(let j=0;j<c;j++)E.push([M.getUint32(p+8+j*12),M.getUint32(p+12+j*12)]);
+      let k=0;for(let ch=0;ch<co.length&&k<n;ch++){let spc=0;for(const [f,s2] of E)if(f<=ch+1)spc=s2;let o=co[ch];for(let q=0;q<spc&&k<n;q++){ofs[k]=o;o+=size[k++]}}}
+    let shift=Math.min(...cts);
+    if(T.elst){const p=T.elst[0],v=M.getUint8(p),c=M.getUint32(p+4);for(let j=0;j<c;j++){const mt=v?Number(M.getBigInt64(p+16+j*20)):M.getInt32(p+12+j*12);if(mt>=0){shift=mt;break}}}
+    const order=[...Array(n).keys()].sort((a,b)=>cts[a]-cts[b]);   // display index -> sample
+    const pos=new Uint32Array(n);order.forEach((s,i)=>pos[s]=i);     // sample -> display index
+    const pts=order.map(s=>(cts[s]-shift)/ts);
+    out={codec,cfg,W,H,ts,n,size,cts,key,ofs,order,pos,pts};});
+  return out;
+}
+async function makeEngine(file,onShow){
+  if(!('VideoDecoder' in window))return null;
+  const ix=await mp4index(file);if(!ix||ix.n<2)return null;
+  const conf={codec:ix.codec,description:ix.cfg,codedWidth:ix.W,codedHeight:ix.H,optimizeForLatency:true};
+  try{const s=await VideoDecoder.isConfigSupported(conf);if(!s.supported)return null}catch(e){return null}
+  const sc=Math.min(1,1920/Math.max(ix.W,ix.H)),cw=Math.round(ix.W*sc),ch=Math.round(ix.H*sc);
+  const cache=new Map(),CMAX=16,byTs=new Map();ix.order.forEach((s,i)=>byTs.set(Math.round(ix.cts[s]/ix.ts*1e6),i));
+  let want=null,running=false,dead=false,keepLo=0,keepHi=-1;
+  const put=(i,bm)=>{if(cache.has(i)){bm.close&&bm.close();return}cache.set(i,bm);
+    while(cache.size>CMAX){let far=-1,fd=-1;for(const k of cache.keys()){const d=Math.abs(k-(want??i));if(d>fd){fd=d;far=k}}const b=cache.get(far);cache.delete(far);b.close&&b.close()}};
+  const oc=typeof OffscreenCanvas!=='undefined'?new OffscreenCanvas(cw,ch):Object.assign(document.createElement('canvas'),{width:cw,height:ch});
+  const ox=oc.getContext('2d');
+  const pend=[];
+  const dec=new VideoDecoder({output:f=>{const i=byTs.get(f.timestamp);
+      if(i!=null&&i>=keepLo&&i<=keepHi&&!cache.has(i)){ox.drawImage(f,0,0,cw,ch);f.close();
+        if(oc.transferToImageBitmap)put(i,oc.transferToImageBitmap());else pend.push(createImageBitmap(oc).then(b=>put(i,b)));}
+      else f.close();},
+    error:e=>{dead=true;console.warn('decoder',e)}});
+  dec.configure(conf);
+  const firstKey=s=>{while(s>0&&!ix.key[s])s--;return s};
+  async function job(i,back){
+    const s=ix.order[i];let k=firstKey(s);for(let b=0;b<back&&k>0;b++)k=firstKey(k-1);
+    let e=s;for(let q=s+1;q<ix.n&&q<=s+40;q++){if(ix.pos[q]<=i+12)e=q}   // also decode the next ~12 shown frames
+    keepLo=Math.max(0,i-6);keepHi=i+12;
+    let lo=Infinity,hi=0;for(let q=k;q<=e;q++){lo=Math.min(lo,ix.ofs[q]);hi=Math.max(hi,ix.ofs[q]+ix.size[q])}
+    const buf=new Uint8Array(await file.slice(lo,hi).arrayBuffer());
+    if(dec.state!=='configured')dec.configure(conf);
+    for(let q=k;q<=e;q++){const o=ix.ofs[q]-lo;
+      dec.decode(new EncodedVideoChunk({type:q===k||ix.key[q]?'key':'delta',timestamp:Math.round(ix.cts[q]/ix.ts*1e6),data:buf.subarray(o,o+ix.size[q])}))}
+    await dec.flush();await Promise.all(pend.splice(0));
+  }
+  async function pump(){if(running)return;running=true;
+    try{while(want!=null&&!dead){const i=want;if(cache.has(i)){if(want===i){want=null;onShow(i,cache.get(i))}continue}
+        await job(i,0);if(!cache.has(i))await job(i,1);if(!cache.has(i)){want=null;dead=true;break}}}
+    catch(e){console.warn(e);dead=true}
+    running=false;}
+  return{n:ix.n,pts:ix.pts,W:ix.W,H:ix.H,get dead(){return dead},
+    fps:(ix.n-1)/Math.max(1e-6,ix.pts[ix.n-1]-ix.pts[0]),
+    idxAt(t){const a=ix.pts;let lo=0,hi=a.length-1;if(t<=a[0])return 0;while(lo<hi){const m=(lo+hi+1)>>1;if(a[m]<=t+1e-4)lo=m;else hi=m-1}return lo},
+    show(i){i=Math.max(0,Math.min(ix.n-1,i));if(cache.has(i)){want=null;onShow(i,cache.get(i));return}want=i;pump()},
+    close(){dead=true;try{dec.close()}catch(e){}for(const b of cache.values())b.close&&b.close();cache.clear()}};
+}
+
+function stopAt(p){if(p.v.paused)return;if(FE(p)){p.cur=p.fe.idxAt(p.mt??p.v.currentTime);p.wasPlaying=false}p.v.pause();}
+function feShow(p,i,bm){if(FE(p)&&p.v.paused&&p.cur===i){const c=p.fc;c.getContext('2d').drawImage(bm,0,0,c.width,c.height);c.classList.add('on');p.ld.classList.remove('on')}}
 // read the true frame rate from the MP4/MOV header (no playback needed)
 async function mp4fps(file){
   const rd=async(o,n)=>new DataView(await file.slice(o,o+n).arrayBuffer());
@@ -218,7 +313,11 @@ async function mp4fps(file){
 function load(p,file){
   if(!file)return;
   if(p.url)URL.revokeObjectURL(p.url);
-  p.ld.classList.add('on');p.fpsP=mp4fps(file).catch(()=>null);p.url=URL.createObjectURL(file);p.v.src=p.url;p.cache=new Map();p.pfRun=(p.pfRun||0)+1;
+  p.ld.classList.add('on');if(p.fe){p.fe.close();p.fe=null}p.cur=0;p.wasPlaying=false;p.url=URL.createObjectURL(file);
+  {const url=p.url;p.fpsP=makeEngine(file,(i,bm)=>feShow(p,i,bm)).catch(e=>{console.warn(e);return null}).then(fe=>{
+    if(p.url!==url){fe&&fe.close();return null}
+    if(fe){p.fe=fe;p.cur=0;fe.show(0);const f=fe.fps,near=STD.find(s=>Math.abs(s-f)/s<0.03);ui();return near||Math.round(f*100)/100}
+    return mp4fps(file).catch(()=>null)});}p.v.src=p.url;p.cache=new Map();p.pfRun=(p.pfRun||0)+1;
   p.want=null;p.busy=false;p.shapes=[];p.marks=[];p.z={s:1,x:0,y:0};
   if(p.k==='B'){P.B.pane.classList.remove('hide');$('stage').classList.add('two');$('link').disabled=false;$('sync').disabled=false;}
   else $('eA').style.display='none';
@@ -251,7 +350,7 @@ for(const p of Object.values(P)){
     setTimeout(()=>{if(p.ld.classList.contains('on')&&p.v.paused){p.v.muted=true;p.v.play().then(()=>{p.v.pause();p.v.currentTime=0.001}).catch(()=>{});}},1200);
     setTimeout(()=>p.ld.classList.remove('on'),6000);});p.v.addEventListener('error',()=>{p.ld.classList.remove('on');p.tag.textContent+=' · 재생할 수 없는 형식';});
   p.v.addEventListener('seeked',()=>seekDone(p));
-  p.v.addEventListener('play',()=>{p.fc.classList.remove('on');p.want=null;p.lastN=null;});p.v.addEventListener('pause',()=>{setTimeout(()=>paint(p),60);prefetchSoon(p)});p.v.addEventListener('play',()=>{p.pfRun=(p.pfRun||0)+1});p.v.addEventListener('loadeddata',()=>paint(p));p.v.addEventListener('timeupdate',ui);
+  p.v.addEventListener('play',()=>{p.fc.classList.remove('on');p.want=null;p.lastN=null;});p.v.addEventListener('play',()=>{p.wasPlaying=true;p.mt=null;if(p.v.requestVideoFrameCallback){const cb=(n,m)=>{p.mt=m.mediaTime;if(!p.v.paused)p.v.requestVideoFrameCallback(cb)};p.v.requestVideoFrameCallback(cb)}});p.v.addEventListener('pause',()=>{if(FE(p)&&p.wasPlaying){p.wasPlaying=false;p.cur=p.fe.idxAt(p.mt??p.v.currentTime);ui()}setTimeout(()=>paint(p),60);prefetchSoon(p)});p.v.addEventListener('play',()=>{p.pfRun=(p.pfRun||0)+1});p.v.addEventListener('loadeddata',()=>paint(p));p.v.addEventListener('timeupdate',ui);
   p.v.addEventListener('play',ui);p.v.addEventListener('pause',ui);
   p.pane.addEventListener('pointerdown',()=>setAct(p),true);
   new ResizeObserver(()=>layout(p)).observe(p.pane);
@@ -281,7 +380,7 @@ for(const p of Object.values(P))p.pane.addEventListener('wheel',e=>{e.preventDef
 function ui(){
   const p=act,n=frames(p),i=Math.min(fIdx(p),Math.max(0,n-1));
   $('fNo').innerHTML=`${i}<small>/ ${Math.max(0,n-1)} f</small>`;
-  $('tNo').textContent=(p.v.currentTime||0).toFixed(3)+' s'+(P.B.v.duration&&linked?`  ·  B ${fIdx(P.B)} f`:'');
+  $('tNo').textContent=(FE(p)&&p.v.paused?p.fe.pts[p.cur]:(p.v.currentTime||0)).toFixed(3)+' s'+(P.B.v.duration&&linked?`  ·  B ${fIdx(P.B)} f`:'');
   $('fpsInfo').textContent=`${p.fps} fps${p.auto?' (자동)':''} · 1f = ${(1000/p.fps).toFixed(1)} ms`;
   $('scrub').max=Math.max(0,n-1);$('scrub').value=i;
   $('play').textContent=p.v.paused?'▶':'❚❚';
@@ -290,19 +389,20 @@ function ui(){
   renderMarks();
 }
 
-function step(d){for(const p of targets()){p.v.pause();seekF(p,fIdx(p)+d);}}
+function step(d){for(const p of targets()){stopAt(p);seekF(p,fIdx(p)+d);}}
 function hold(btn,d){let t1,t2;const stop=()=>{clearTimeout(t1);clearInterval(t2);};
   btn.addEventListener('pointerdown',e=>{e.preventDefault();step(d);t1=setTimeout(()=>t2=setInterval(()=>step(d),90),380);});
   ['pointerup','pointerleave','pointercancel'].forEach(ev=>btn.addEventListener(ev,stop));}
 hold($('b1'),-1);hold($('f1'),1);hold($('b10'),-10);hold($('f10'),10);
-$('play').onclick=()=>{const ts=targets();const go=act.v.paused;for(const p of ts)go?p.v.play().catch(()=>{}):p.v.pause();};
-$('scrub').oninput=e=>{const n=+e.target.value,d=n-fIdx(act);for(const p of targets()){p.v.pause();seekF(p,p===act?n:fIdx(p)+d);}};
+$('play').onclick=()=>{const ts=targets();const go=act.v.paused;for(const p of ts){if(!go){p.v.pause();continue}
+  if(FE(p)){const t=p.fe.pts[p.cur]||0;if(Math.abs(p.v.currentTime-t)>0.5/p.fps)try{p.v.currentTime=t+0.25/p.fps}catch(e){}}p.v.play().catch(()=>{})}};
+$('scrub').oninput=e=>{const n=+e.target.value,d=n-fIdx(act);for(const p of targets()){stopAt(p);seekF(p,p===act?n:fIdx(p)+d);}};
 document.querySelectorAll('[data-sp]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-sp]').forEach(x=>x.classList.toggle('on',x===b));for(const p of Object.values(P))p.v.playbackRate=+b.dataset.sp;});
 $('fpsSel').onchange=async e=>{const v=e.target.value;if(v==='auto'){const f=act.fpsP&&await act.fpsP;if(f){act.fps=f;act.auto=true;ui();}else detect(act);}else{act.fps=+v;act.auto=false;ui();}};
 
 // jog
 {const j=$('jog');let x0=null,acc=0;
- j.addEventListener('pointerdown',e=>{x0=e.clientX;acc=0;j.setPointerCapture(e.pointerId);for(const p of targets())p.v.pause();});
+ j.addEventListener('pointerdown',e=>{x0=e.clientX;acc=0;j.setPointerCapture(e.pointerId);for(const p of targets())stopAt(p);});
  j.addEventListener('pointermove',e=>{if(x0===null)return;acc+=e.clientX-x0;x0=e.clientX;const n=Math.trunc(acc/10);if(n){acc-=n*10;step(n);}});
  j.addEventListener('pointerup',()=>x0=null);j.addEventListener('pointercancel',()=>x0=null);
  j.addEventListener('keydown',e=>{if(e.key==='ArrowLeft'){step(-1);e.preventDefault();}if(e.key==='ArrowRight'){step(1);e.preventDefault();}});}
