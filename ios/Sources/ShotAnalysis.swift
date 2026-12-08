@@ -85,6 +85,8 @@ struct ShotAnalysis {
     var stall: (Int, Int)?               // hitch interval (video frames)
     var series: [Series] = []
     var keyImages: [Phase: CGImage] = [:]
+    var num = ShotNumbers()
+    var assessment: Assessment?
 
     struct Series: Identifiable {
         let id = UUID()
@@ -381,6 +383,32 @@ enum ShotAnalyzer {
                             note: "하체 힘이 팔로 넘어가는 시간차"))
         }
         a.metrics = m
+
+        // raw numbers + motion-type assessment
+        func ok(_ v: Double) -> Double? { v.isNaN ? nil : v }
+        var nm = ShotNumbers()
+        nm.kneeMin = ok(knee[loadI])
+        nm.hipMin = ok(hip[loadI])
+        nm.elbowSet = ok(elbow[setI])
+        nm.elbowRelease = ok(elbow[release])
+        if let sh = a.poses[release][s.sh], let w = a.poses[release][s.wr] {
+            let dx = Double((w.x - sh.x) * a.aspect), dy = Double(sh.y - w.y)
+            nm.armAngle = atan2(dy, abs(dx)) * 180 / .pi
+        }
+        if !wristY[release].isNaN, !baseAnkle.isNaN {
+            nm.releaseHeight = Double((baseAnkle - wristY[release]) / bodyH) * 100
+        }
+        nm.dipToSet = ms(vf(setI) - vf(dipI))
+        nm.setToRelease = ms(vf(release) - vf(setI))
+        nm.dipToRelease = ms(vf(release) - vf(dipI))
+        if let ap = apexI {
+            nm.releaseVsApex = ms(vf(release) - vf(ap))
+            nm.jumped = true
+        }
+        nm.stall = stallMs
+        if let k = kneePk, let e = elbowPk { nm.kneeToElbow = ms(vf(e) - vf(k)) }
+        a.num = nm
+        a.assessment = ShotAssessor.assess(nm)
 
         // chart series
         let t0 = Double(a.frames[0]) / a.fps

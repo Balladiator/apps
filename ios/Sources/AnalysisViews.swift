@@ -120,9 +120,13 @@ struct AnalysisSheet: View {
                         Text(err).foregroundStyle(.red)
                         Button("다시 분석") { a.analyze() }
                     } else if let r = a.analysis {
+                        if let asm = r.assessment {
+                            AssessmentView(a: asm, other: b.analysis?.assessment)
+                        } else {
+                            metrics(r)
+                        }
                         phases(r)
                         chart(r)
-                        metrics(r)
                         if a.spin != nil || b.analysis != nil { extras(r) }
                         reportSection
                     } else {
@@ -304,7 +308,7 @@ struct ReportCard: View {
                     keyFrame(ph)
                 }
             }
-            grid
+            if let asm = r.assessment { reportAssessment(asm) } else { grid }
             if let s = spin {
                 HStack {
                     Text("슛 회전").font(.system(size: 28, weight: .bold))
@@ -349,6 +353,62 @@ struct ReportCard: View {
         }
     }
 
+    private func reportAssessment(_ a: Assessment) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .firstTextBaseline, spacing: 16) {
+                Text(a.type.ko).font(.system(size: 64, weight: .black)).foregroundStyle(brandOrange)
+                Text("신뢰도 \(a.confidence)").font(.system(size: 24)).foregroundStyle(.gray)
+                if let c = compare?.assessment {
+                    Spacer()
+                    Text("비교: \(c.type.ko)").font(.system(size: 26, weight: .bold)).foregroundStyle(.gray)
+                }
+            }
+            Text(a.summary).font(.system(size: 24)).fixedSize(horizontal: false, vertical: true)
+            Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 10) {
+                GridRow {
+                    Text("모션 기준 (ms)")
+                    Text("선수")
+                    ForEach(MotionType.allCases, id: \.self) { Text($0.ko) }
+                }
+                .font(.system(size: 20, weight: .bold)).foregroundStyle(.gray)
+                ForEach(a.rows) { row in
+                    GridRow {
+                        Text(row.name).font(.system(size: 22))
+                        Text(row.valueText).font(.system(size: 24, weight: .bold).monospacedDigit()).foregroundStyle(brandOrange)
+                        ForEach(MotionType.allCases, id: \.self) { t in
+                            Text(row.bandText(t)).font(.system(size: 20).monospacedDigit())
+                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                .background(row.match == t ? brandOrange.opacity(0.35) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+                        }
+                    }
+                }
+            }
+            Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 8) {
+                ForEach(a.general) { g in
+                    GridRow {
+                        Text(g.name).font(.system(size: 22))
+                        Text(g.valueText).font(.system(size: 24, weight: .bold).monospacedDigit())
+                            .foregroundStyle(g.ok == false ? Color.red : brandOrange)
+                        Text("기준 " + g.rangeText).font(.system(size: 20)).foregroundStyle(.gray)
+                    }
+                }
+            }
+            if !a.fixes.isEmpty {
+                Text("교정 포인트").font(.system(size: 28, weight: .bold))
+                ForEach(Array(a.fixes.prefix(3).enumerated()), id: \.offset) { i, f in
+                    Text("\(i + 1). " + f).font(.system(size: 22)).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if !a.good.isEmpty {
+                Text("잘 되는 점").font(.system(size: 28, weight: .bold))
+                ForEach(Array(a.good.prefix(3).enumerated()), id: \.offset) { _, g in
+                    Text("• " + g).font(.system(size: 22)).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Text(Assessment.disclaimer).font(.system(size: 16)).foregroundStyle(.gray)
+        }
+    }
+
     private var grid: some View {
         let rows = r.metrics
         return VStack(spacing: 0) {
@@ -365,6 +425,76 @@ struct ReportCard: View {
                 .padding(.vertical, 10)
                 Divider().background(Color.white.opacity(0.15))
             }
+        }
+    }
+}
+
+// MARK: motion-type assessment (sheet)
+
+struct AssessmentView: View {
+    let a: Assessment
+    let other: Assessment?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(a.type.ko).font(.system(size: 36, weight: .black)).foregroundStyle(brandOrange)
+                Text("신뢰도 \(a.confidence)").font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                if let o = other {
+                    Text("B: \(o.type.ko)").font(.subheadline.bold()).foregroundStyle(.secondary)
+                }
+            }
+            Text(a.summary).font(.subheadline)
+
+            Text("모션 기준 비교").font(.headline)
+            Grid(alignment: .leading, horizontalSpacing: 6, verticalSpacing: 8) {
+                GridRow {
+                    Text("항목")
+                    Text("선수")
+                    ForEach(MotionType.allCases, id: \.self) { Text($0.ko) }
+                }
+                .font(.caption.bold()).foregroundStyle(.secondary)
+                ForEach(a.rows) { r in
+                    GridRow {
+                        Text(r.name).font(.caption)
+                        Text(r.valueText).font(.caption.bold().monospacedDigit()).foregroundStyle(brandOrange)
+                        ForEach(MotionType.allCases, id: \.self) { t in
+                            Text(r.bandText(t)).font(.caption2.monospacedDigit())
+                                .padding(.horizontal, 4).padding(.vertical, 2)
+                                .background(r.match == t ? brandOrange.opacity(0.35) : Color.clear, in: RoundedRectangle(cornerRadius: 4))
+                        }
+                    }
+                }
+            }
+            Text("단위 ms. 선수 값이 해당하는 칸을 주황색으로 표시합니다.").font(.caption2).foregroundStyle(.secondary)
+
+            Text("자세 지표 (공통 기준)").font(.headline)
+            ForEach(a.general) { g in
+                HStack {
+                    Text(g.name).font(.subheadline)
+                    Spacer()
+                    Text(g.valueText).font(.subheadline.bold().monospacedDigit())
+                        .foregroundStyle(g.ok == false ? Color.red : brandOrange)
+                    Text(g.rangeText).font(.caption).foregroundStyle(.secondary).frame(width: 84, alignment: .trailing)
+                    Image(systemName: g.ok == nil ? "minus" : (g.ok == true ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"))
+                        .foregroundStyle(g.ok == false ? Color.yellow : Color.green)
+                }
+            }
+
+            if !a.fixes.isEmpty {
+                Text("교정 포인트").font(.headline)
+                ForEach(Array(a.fixes.enumerated()), id: \.offset) { i, f in
+                    Text("\(i + 1). " + f).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if !a.good.isEmpty {
+                Text("잘 되고 있는 점").font(.headline)
+                ForEach(Array(a.good.enumerated()), id: \.offset) { _, g in
+                    Text("• " + g).font(.subheadline).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Text(Assessment.disclaimer).font(.caption2).foregroundStyle(.secondary)
         }
     }
 }
