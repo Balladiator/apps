@@ -67,7 +67,7 @@ struct ContentView: View {
             Task { await loadPhoto(item) }
         }
         .sheet(isPresented: $showAnalysis) {
-            AnalysisSheet(a: m, b: m === a ? b : a) { f in seekAll(f) }
+            AnalysisSheetL(a: m, b: m === a ? b : a) { f in seekAll(f) }
         }
         .fileImporter(isPresented: $showFiles, allowedContentTypes: [.movie, .quickTimeMovie, .mpeg4Movie]) { result in
             if case .success(let url) = result { loadFile(url) }
@@ -234,6 +234,20 @@ struct ContentView: View {
             }
             .disabled(!m.loaded)
             if m.analysis != nil {
+                Menu {
+                    ForEach([Phase.dip, .set, .release, .land], id: \.self) { ph in
+                        Button("현재 프레임 f\(m.frame) → \(ph.name(.ko))") { m.setPhase(ph, to: m.frame) }
+                    }
+                    if !m.phaseOverrides.isEmpty {
+                        Button("자동값으로 되돌리기", role: .destructive) { m.resetPhases() }
+                    }
+                } label: {
+                    Text(m.phaseOverrides.isEmpty ? "구간 수정" : "구간 수정 •")
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 40)
+                        .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+                        .foregroundStyle(Color.white)
+                }
                 chip("스켈레톤", on: m.showSkeleton) { m.showSkeleton.toggle() }
             }
         }

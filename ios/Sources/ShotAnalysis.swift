@@ -87,6 +87,7 @@ struct ShotAnalysis {
     var keyImages: [Phase: CGImage] = [:]
     var num = ShotNumbers()
     var assessment: Assessment?
+    var handFlex: [Int: Double] = [:]    // video frame -> wrist flexion (deg) around release
 
     struct Series: Identifiable {
         let id = UUID()
@@ -169,6 +170,28 @@ enum ShotAnalyzer {
         var a = ShotAnalysis(fps: fps, aspect: aspect, frames: sampleFrames, poses: smooth(fill(raw)), shootingRight: true)
         derive(&a)
 
+        // hand pose around the release: wrist flexion (snap) for the follow-through style
+        if let rel = a.phases[.release] {
+            let hgen = AVAssetImageGenerator(asset: asset)
+            hgen.appliesPreferredTrackTransform = true
+            hgen.requestedTimeToleranceBefore = .zero
+            hgen.requestedTimeToleranceAfter = .zero
+            hgen.maximumSize = CGSize(width: 1280, height: 1280)
+            let s = a.side
+            let f0 = max(lo, rel - Int(fps * 0.1)), f1 = min(hi, rel + Int(fps * 0.35))
+            if f1 > f0 {
+                for f in Swift.stride(from: f0, through: f1, by: stride) {
+                    try Task.checkCancellation()
+                    guard let p = a.pose(at: f), let wr = p[s.wr], let el = p[s.el] else { continue }
+                    let t = CMTime(seconds: (Double(f) + 0.5) / fps, preferredTimescale: 600_000)
+                    if let img = try? await hgen.image(at: t).image, let fx = handFlex(img, wrist: wr, elbow: el, aspect: aspect) {
+                        a.handFlex[f] = fx
+                    }
+                }
+            }
+            derive(&a)
+        }
+
         // key frames for the report
         for ph in [Phase.dip, .set, .release] {
             if let f = a.phases[ph] {
@@ -244,9 +267,58 @@ enum ShotAnalyzer {
 
     // MARK: phases + metrics
 
-    static func derive(_ a: inout ShotAnalysis) {
+    /// Angle between forearm and hand (wrist -> middle MCP) for the hand closest to the body-pose wrist.
+    static func handFlex(_ img: CGImage, wrist: CGPoint, elbow: CGPoint, aspect: CGFloat) -> Double? {
+        let req = VNDetectHumanHandPoseRequest()
+        req.maximumHandCount = 2
+        let handler = VNImageRequestHandler(cgImage: img, orientation: .up, options: [:])
+        do { try handler.perform([req]) } catch { return nil }
+        guard let obs = req.results else { return nil }
+        var best: (Double, CGFloat)?
+        for o in obs {
+            guard let w = try? o.recognizedPoint(.wrist), let m = try? o.recognizedPoint(.middleMCP),
+                  w.confidence > 0.3, m.confidence > 0.3 else { continue }
+            let hw = CGPoint(x: w.location.x, y: 1 - w.location.y)
+            let hm = CGPoint(x: m.location.x, y: 1 - m.location.y)
+            let d = hypot((hw.x - wrist.x) * aspect, hw.y - wrist.y)
+            guard d < 0.08 else { continue }
+            let fx = Double((wrist.x - elbow.x) * aspect), fy = Double(wrist.y - elbow.y)
+            let hx = Double((hm.x - hw.x) * aspect), hy = Double(hm.y - hw.y)
+            let l = hypot(fx, fy) * hypot(hx, hy)
+            guard l > 0 else { continue }
+            let ang = acos(max(-1, min(1, (fx * hx + fy * hy) / l))) * 180 / Double.pi
+            if best == nil || d < best!.1 { best = (ang, d) }
+        }
+        return best?.0
+    }
+
+    /// Key frames (dip / set / release) for the report.
+    static func keyImages(url: URL, fps: Double, phases: [Phase: Int]) async -> [Phase: CGImage] {
+        let gen = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        gen.appliesPreferredTrackTransform = true
+        gen.requestedTimeToleranceBefore = .zero
+        gen.requestedTimeToleranceAfter = .zero
+        gen.maximumSize = CGSize(width: 720, height: 720)
+        var out: [Phase: CGImage] = [:]
+        for ph in [Phase.dip, .set, .release] {
+            guard let f = phases[ph] else { continue }
+            let t = CMTime(seconds: (Double(f) + 0.5) / fps, preferredTimescale: 600_000)
+            if let img = try? await gen.image(at: t).image { out[ph] = img }
+        }
+        return out
+    }
+
+    static func derive(_ a: inout ShotAnalysis, overrides: [Phase: Int] = [:]) {
         let n = a.poses.count
         guard n >= 5 else { return }
+        a.phases = [:]
+        a.stall = nil
+        let framesV = a.frames
+        func idx(_ f: Int) -> Int {
+            var best = 0
+            for i in framesV.indices where abs(framesV[i] - f) < abs(framesV[best] - f) { best = i }
+            return best
+        }
         let dt = Double(a.frames.count > 1 ? a.frames[1] - a.frames[0] : 1) / a.fps
         func y(_ i: Int, _ j: J) -> CGFloat { a.poses[i][j]?.y ?? .nan }
         func mean(_ v: [CGFloat]) -> CGFloat { v.isEmpty ? .nan : v.reduce(0, +) / CGFloat(v.count) }
@@ -276,7 +348,8 @@ enum ShotAnalyzer {
         guard let top = (0..<n).filter({ !wristY[$0].isNaN }).min(by: { wristY[$0] < wristY[$1] }) else { return }
         let w0 = max(0, top - Int(0.3 / dt))
         let maxE = (w0...top).map { elbow[$0] }.filter { !$0.isNaN }.max() ?? 170
-        let release = (w0...top).first { !elbow[$0].isNaN && elbow[$0] >= maxE - 6 } ?? top
+        var release = (w0...top).first { !elbow[$0].isNaN && elbow[$0] >= maxE - 6 } ?? top
+        if let f = overrides[.release] { release = idx(f) }
 
         // set point: most bent elbow with wrist above shoulder, shortly before release
         let s0 = max(0, release - Int(0.7 / dt))
@@ -284,14 +357,19 @@ enum ShotAnalyzer {
             guard let w = a.poses[i][s.wr], let sh = a.poses[i][s.sh] else { return false }
             return w.y < sh.y && !elbow[i].isNaN
         }
-        let setI = setCands.min { elbow[$0] < elbow[$1] } ?? s0
+        var setI = setCands.min { elbow[$0] < elbow[$1] } ?? s0
+        if let f = overrides[.set] { setI = idx(f) }
+        setI = min(setI, release)
 
         // dip: lowest wrist in the 1.2 s before the set point
         let d0 = max(0, setI - Int(1.2 / dt))
-        let dipI = (d0...setI).filter { !wristY[$0].isNaN }.max { wristY[$0] < wristY[$1] } ?? d0
+        var dipI = (d0...setI).filter { !wristY[$0].isNaN }.max { wristY[$0] < wristY[$1] } ?? d0
+        if let f = overrides[.dip] { dipI = idx(f) }
+        dipI = min(dipI, setI)
         // load: deepest knee bend between dip-0.4s and release
         let l0 = max(0, dipI - Int(0.4 / dt))
-        let loadI = (l0...release).filter { !knee[$0].isNaN }.min { knee[$0] < knee[$1] } ?? dipI
+        var loadI = (l0...release).filter { !knee[$0].isNaN }.min { knee[$0] < knee[$1] } ?? dipI
+        if let f = overrides[.load] { loadI = min(idx(f), release) }
 
         // jump: feet leave the floor
         let thr = bodyH * 0.03
@@ -302,6 +380,8 @@ enum ShotAnalyzer {
             apexI = ap
             landI = (ap..<n).first { baseAnkle - ankleY[$0] < thr * 0.5 }
         }
+        if let f = overrides[.apex] { apexI = idx(f) }
+        if let f = overrides[.land] { landI = max(idx(f), release) }
 
         func vf(_ i: Int) -> Int { a.frames[i] }
         a.phases[.dip] = vf(dipI)
@@ -407,6 +487,64 @@ enum ShotAnalyzer {
         }
         nm.stall = stallMs
         if let k = kneePk, let e = elbowPk { nm.kneeToElbow = ms(vf(e) - vf(k)) }
+        // --- rhythm & follow-through
+        var spd: [Double] = Array(repeating: 0, count: n)
+        for i in 1..<n {
+            if let p = a.poses[i][s.wr], let q = a.poses[i - 1][s.wr] {
+                spd[i] = Double(hypot((p.x - q.x) * a.aspect, p.y - q.y) / bodyH) / dt
+            }
+        }
+        if dipI + 2 < release {
+            let seg = Array(spd[dipI...release])
+            let mx = seg.max() ?? 0
+            var peaks: [Int] = []
+            for i in 1..<(seg.count - 1) where seg[i] >= seg[i - 1] && seg[i] > seg[i + 1] && seg[i] > mx * 0.3 {
+                if let last = peaks.last {
+                    let valley = seg[last...i].min() ?? 0
+                    if valley > 0.7 * min(seg[last], seg[i]) {
+                        if seg[i] > seg[last] { peaks[peaks.count - 1] = i }
+                        continue
+                    }
+                }
+                peaks.append(i)
+            }
+            nm.velPeaks = max(1, peaks.count)
+        }
+        // release direction: wrist path just after release (deg above horizontal)
+        let rb = min(n - 1, release + 2)
+        if rb > release, let p0 = a.poses[max(0, release - 1)][s.wr], let p1 = a.poses[rb][s.wr] {
+            let dx = Double(abs(p1.x - p0.x) * a.aspect), dy = Double(p0.y - p1.y)
+            if dx + abs(dy) > 0.002 { nm.releaseDir = atan2(dy, dx) * 180 / .pi }
+        }
+        // follow-through hold: arm stays extended with the hand above the head
+        var hold = release
+        while hold + 1 < n {
+            let e = elbow[hold + 1]
+            guard let w = a.poses[hold + 1][s.wr], let no = a.poses[hold + 1][.nose], !e.isNaN, e >= 150, w.y < no.y else { break }
+            hold += 1
+        }
+        nm.ftHold = min(800, ms(vf(hold) - vf(release)))
+        // abrupt drop after the hold
+        let dropEnd = min(n - 1, hold + max(1, Int(0.15 / dt)))
+        if dropEnd > hold {
+            var down = 0.0
+            for i in (hold + 1)...dropEnd {
+                if let p = a.poses[i][s.wr], let q = a.poses[i - 1][s.wr] { down = max(down, Double(p.y - q.y) / Double(bodyH) / dt) }
+            }
+            nm.ftDropFast = down > 4.0
+        }
+        // wrist snap from hand pose
+        if !a.handFlex.isEmpty {
+            let relF = vf(release)
+            let pre = a.handFlex.filter { $0.key <= relF && $0.key >= relF - Int(a.fps * 0.08) }.map(\.value)
+            let post = a.handFlex.filter { $0.key > relF && $0.key <= relF + Int(a.fps * 0.3) }.map(\.value)
+            if let mxPost = post.max() {
+                let base = pre.isEmpty ? (post.min() ?? mxPost) : pre.reduce(0, +) / Double(pre.count)
+                nm.wristSnap = max(0, mxPost - base)
+            }
+        }
+        nm.fps = a.fps
+
         a.num = nm
         a.assessment = ShotAssessor.assess(nm)
 

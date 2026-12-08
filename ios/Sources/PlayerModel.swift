@@ -68,6 +68,7 @@ final class PlayerModel: ObservableObject {
     @Published var showSkeleton = true
     @Published var spinMarks: [SpinMark] = []
     @Published var spinRotations = 1
+    @Published var phaseOverrides: [Phase: Int] = [:]
     private var analysisTask: Task<Void, Never>?
 
     private var timeObserver: Any?
@@ -219,6 +220,7 @@ final class PlayerModel: ObservableObject {
         analyzing = true
         analysisError = nil
         analysisProgress = 0
+        phaseOverrides = [:]
         var range = 0...lastFrame
         if let a = loopA, let b = loopB, a != b { range = min(a, b)...max(a, b) }
         let fps = self.fps, size = videoSize
@@ -240,6 +242,35 @@ final class PlayerModel: ObservableObject {
                     self?.analyzing = false
                 }
             }
+        }
+    }
+
+    /// Manually move one phase to a frame and recompute everything from the stored poses.
+    func setPhase(_ ph: Phase, to f: Int) {
+        phaseOverrides[ph] = clampF(f)
+        recompute()
+    }
+
+    func nudgePhase(_ ph: Phase, by d: Int) {
+        guard let cur = analysis?.phases[ph] else { return }
+        setPhase(ph, to: cur + d)
+    }
+
+    func resetPhases() {
+        phaseOverrides = [:]
+        recompute()
+    }
+
+    private func recompute() {
+        guard var r = analysis else { return }
+        ShotAnalyzer.derive(&r, overrides: phaseOverrides)
+        analysis = r
+        applyPhaseMarkers()
+        guard let url = url else { return }
+        let fps = self.fps, ph = r.phases
+        Task { [weak self] in
+            let imgs = await ShotAnalyzer.keyImages(url: url, fps: fps, phases: ph)
+            await MainActor.run { self?.analysis?.keyImages = imgs }
         }
     }
 
