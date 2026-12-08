@@ -294,98 +294,147 @@ struct ReportCardL: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
-            HStack(alignment: .center) {
-                if let ui = UIImage(named: "logo") {
-                    Image(uiImage: ui).resizable().scaledToFit().frame(height: 64)
-                } else {
-                    Text("BALLADIATOR").font(.system(size: 40, weight: .black))
-                }
-                Spacer()
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text("SHOT ANALYSIS").font(.system(size: 34, weight: .black)).foregroundStyle(brandOrange)
-                    Text(Date.now.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted).locale(L.locale)))
-                        .font(.system(size: 22)).foregroundStyle(.gray)
-                }
-            }
+            header
             HStack(spacing: 14) {
                 ForEach([Phase.dip, .set, .release], id: \.self) { ph in keyFrame(ph) }
             }
-            HStack(alignment: .firstTextBaseline, spacing: 16) {
-                Text(asm.type.name(L)).font(.system(size: 64, weight: .black)).foregroundStyle(brandOrange)
-                Text(L.t("신뢰도 ", "可信度：", "Confidence: ") + asm.confidence).font(.system(size: 24)).foregroundStyle(.gray)
-                if let c = compare {
-                    Spacer()
-                    Text(L.t("비교: ", "对比：", "Compare: ") + c.type.name(L)).font(.system(size: 26, weight: .bold)).foregroundStyle(.gray)
-                }
-            }
+            verdictRow
             Text(asm.summary).font(.system(size: 24)).fixedSize(horizontal: false, vertical: true)
-            Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 10) {
+            motionGrid
+            generalGrid
+            flowSection
+            textSection
+            spinRow
+            footer
+        }
+        .padding(48)
+        .frame(width: 1080)
+        .background(Color(white: 0.06))
+        .foregroundStyle(.white)
+        .environment(\.colorScheme, .dark)
+    }
+
+    private var header: some View {
+        HStack(alignment: .center) {
+            if let ui = UIImage(named: "logo") {
+                Image(uiImage: ui).resizable().scaledToFit().frame(height: 64)
+            } else {
+                Text("BALLADIATOR").font(.system(size: 40, weight: .black))
+            }
+            Spacer()
+            VStack(alignment: .trailing, spacing: 2) {
+                Text("SHOT ANALYSIS").font(.system(size: 34, weight: .black)).foregroundStyle(brandOrange)
+                Text(dateText).font(.system(size: 22)).foregroundStyle(.gray)
+            }
+        }
+    }
+
+    private var dateText: String {
+        Date.now.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted).locale(L.locale))
+    }
+
+    private var verdictRow: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 16) {
+            Text(asm.type.name(L)).font(.system(size: 64, weight: .black)).foregroundStyle(brandOrange)
+            Text(L.t("신뢰도 ", "可信度：", "Confidence: ") + asm.confidence).font(.system(size: 24)).foregroundStyle(.gray)
+            if let c = compare {
+                Spacer()
+                Text(L.t("비교: ", "对比：", "Compare: ") + c.type.name(L)).font(.system(size: 26, weight: .bold)).foregroundStyle(.gray)
+            }
+        }
+    }
+
+    private var motionGrid: some View {
+        Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 10) {
+            GridRow {
+                Text(L.t("모션 기준 (ms)", "动作对照 (ms)", "Motion bands (ms)"))
+                Text(L.t("선수", "球员", "Player"))
+                ForEach(MotionType.allCases, id: \.self) { Text($0.name(L)) }
+            }
+            .font(.system(size: 20, weight: .bold)).foregroundStyle(.gray)
+            ForEach(asm.rows) { row in motionRow(row) }
+        }
+    }
+
+    private func motionRow(_ row: MotionRow) -> some View {
+        GridRow {
+            Text(row.name).font(.system(size: 22))
+            Text(row.valueText).font(.system(size: 24, weight: .bold).monospacedDigit()).foregroundStyle(brandOrange)
+            ForEach(MotionType.allCases, id: \.self) { t in
+                Text(row.bandText(t)).font(.system(size: 20).monospacedDigit())
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(row.match == t ? brandOrange.opacity(0.35) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+            }
+        }
+    }
+
+    private var generalGrid: some View {
+        Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 8) {
+            ForEach(asm.general) { g in
                 GridRow {
-                    Text(L.t("모션 기준 (ms)", "动作对照 (ms)", "Motion bands (ms)"))
-                    Text(L.t("선수", "球员", "Player"))
-                    ForEach(MotionType.allCases, id: \.self) { Text($0.name(L)) }
-                }
-                .font(.system(size: 20, weight: .bold)).foregroundStyle(.gray)
-                ForEach(asm.rows) { row in
-                    GridRow {
-                        Text(row.name).font(.system(size: 22))
-                        Text(row.valueText).font(.system(size: 24, weight: .bold).monospacedDigit()).foregroundStyle(brandOrange)
-                        ForEach(MotionType.allCases, id: \.self) { t in
-                            Text(row.bandText(t)).font(.system(size: 20).monospacedDigit())
-                                .padding(.horizontal, 6).padding(.vertical, 2)
-                                .background(row.match == t ? brandOrange.opacity(0.35) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
-                        }
-                    }
+                    Text(g.name).font(.system(size: 22))
+                    Text(g.valueText).font(.system(size: 24, weight: .bold).monospacedDigit())
+                        .foregroundStyle(g.ok == false ? Color.red : brandOrange)
+                    Text(L.t("기준 ", "标准 ", "Ref ") + g.rangeText).font(.system(size: 20)).foregroundStyle(.gray)
                 }
             }
+        }
+    }
+
+    @ViewBuilder private var flowSection: some View {
+        if !asm.flow.isEmpty {
+            Text(L.t("리듬 & 팔로스루", "节奏与随球", "Rhythm & follow-through")).font(.system(size: 28, weight: .bold))
             Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 8) {
-                ForEach(asm.general) { g in
+                ForEach(asm.flow) { f in
                     GridRow {
-                        Text(g.name).font(.system(size: 22))
-                        Text(g.valueText).font(.system(size: 24, weight: .bold).monospacedDigit())
-                            .foregroundStyle(g.ok == false ? Color.red : brandOrange)
-                        Text(L.t("기준 ", "标准 ", "Ref ") + g.rangeText).font(.system(size: 20)).foregroundStyle(.gray)
+                        Text(f.name).font(.system(size: 22))
+                        Text(f.verdict).font(.system(size: 24, weight: .bold)).foregroundStyle(flowColor(f.level))
+                        Text(f.value).font(.system(size: 20).monospacedDigit()).foregroundStyle(.gray)
                     }
                 }
-            }
-            if !asm.flow.isEmpty {
-                Text(L.t("리듬 & 팔로스루", "节奏与随球", "Rhythm & follow-through")).font(.system(size: 28, weight: .bold))
-                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 8) {
-                    ForEach(asm.flow) { f in
-                        GridRow {
-                            Text(f.name).font(.system(size: 22))
-                            Text(f.verdict).font(.system(size: 24, weight: .bold)).foregroundStyle(flowColor(f.level))
-                            Text(f.value).font(.system(size: 20).monospacedDigit()).foregroundStyle(.gray)
-                        }
-                    }
-                    GridRow {
-                        Text(L.t("힘 사용", "用力程度", "Effort")).font(.system(size: 22, weight: .bold))
-                        Text(asm.effort).font(.system(size: 24, weight: .bold)).foregroundStyle(flowColor(asm.effortLevel))
-                            .fixedSize(horizontal: false, vertical: true).gridCellColumns(2)
-                    }
+                GridRow {
+                    Text(L.t("힘 사용", "用力程度", "Effort")).font(.system(size: 22, weight: .bold))
+                    Text(asm.effort).font(.system(size: 24, weight: .bold)).foregroundStyle(flowColor(asm.effortLevel))
+                        .fixedSize(horizontal: false, vertical: true).gridCellColumns(2)
                 }
             }
-            if !asm.fixes.isEmpty {
-                Text(L.t("교정 포인트", "纠正要点", "Fixes")).font(.system(size: 28, weight: .bold))
-                ForEach(Array(asm.fixes.prefix(3).enumerated()), id: \.offset) { i, f in
-                    Text("\(i + 1). " + f).font(.system(size: 22)).fixedSize(horizontal: false, vertical: true)
-                }
+        }
+    }
+
+    @ViewBuilder private var textSection: some View {
+        if !asm.fixes.isEmpty {
+            Text(L.t("교정 포인트", "纠正要点", "Fixes")).font(.system(size: 28, weight: .bold))
+            ForEach(Array(asm.fixes.prefix(3).enumerated()), id: \.offset) { i, f in
+                Text("\(i + 1). " + f).font(.system(size: 22)).fixedSize(horizontal: false, vertical: true)
             }
-            if !asm.good.isEmpty {
-                Text(L.t("잘 되는 점", "做得好的地方", "What's working")).font(.system(size: 28, weight: .bold))
-                ForEach(Array(asm.good.prefix(3).enumerated()), id: \.offset) { _, g in
-                    Text("• " + g).font(.system(size: 22)).fixedSize(horizontal: false, vertical: true)
-                }
+        }
+        if !asm.good.isEmpty {
+            Text(L.t("잘 되는 점", "做得好的地方", "What's working")).font(.system(size: 28, weight: .bold))
+            ForEach(Array(asm.good.prefix(3).enumerated()), id: \.offset) { _, g in
+                Text("• " + g).font(.system(size: 22)).fixedSize(horizontal: false, vertical: true)
             }
-            if let s = spin {
-                HStack {
-                    Text(L.t("슛 회전", "投篮旋转", "Shot spin")).font(.system(size: 26, weight: .bold))
-                    Spacer()
-                    Text(String(format: "%.1f ", s.rps) + L.t("회전/초", "转/秒", "rev/s") + String(format: " · %.0f RPM", s.rps * 60)
-                         + (s.axisTilt.map { " · " + L.t("축 ", "轴 ", "axis ") + String(format: "%.0f°", $0) } ?? ""))
-                        .font(.system(size: 26, weight: .bold)).foregroundStyle(brandOrange)
-                }
+        }
+    }
+
+    private var spinText: String? {
+        guard let s = spin else { return nil }
+        var t = String(format: "%.1f ", s.rps) + L.t("회전/초", "转/秒", "rev/s") + String(format: " · %.0f RPM", s.rps * 60)
+        if let tilt = s.axisTilt { t += " · " + L.t("축 ", "轴 ", "axis ") + String(format: "%.0f°", tilt) }
+        return t
+    }
+
+    @ViewBuilder private var spinRow: some View {
+        if let t = spinText {
+            HStack {
+                Text(L.t("슛 회전", "投篮旋转", "Shot spin")).font(.system(size: 26, weight: .bold))
+                Spacer()
+                Text(t).font(.system(size: 26, weight: .bold)).foregroundStyle(brandOrange)
             }
+        }
+    }
+
+    private var footer: some View {
+        VStack(alignment: .leading, spacing: 24) {
             Text(Assessment.disclaimerText(L)).font(.system(size: 16)).foregroundStyle(.gray)
             HStack {
                 Text(title).font(.system(size: 18)).foregroundStyle(.gray).lineLimit(1)
@@ -393,11 +442,6 @@ struct ReportCardL: View {
                 Text("BALLADIATOR ACADEMY").font(.system(size: 20, weight: .bold)).foregroundStyle(.gray)
             }
         }
-        .padding(48)
-        .frame(width: 1080)
-        .background(Color(white: 0.06))
-        .foregroundStyle(.white)
-        .environment(\.colorScheme, .dark)
     }
 
     private func keyFrame(_ ph: Phase) -> some View {
