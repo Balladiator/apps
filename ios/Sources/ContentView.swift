@@ -39,6 +39,7 @@ struct ContentView: View {
     @State private var showSource = false
     @State private var showPhotos = false
     @State private var showFiles = false
+    @State private var showAnalysis = false
 
     private let markerNames = ["Load", "Dip", "Set point", "Release", "Plant", "Contact", "Land", "Mark"]
     private let speeds: [(Float, String)] = [(0.1, "0.1×"), (0.25, "¼×"), (0.5, "½×"), (1, "1×")]
@@ -64,6 +65,9 @@ struct ContentView: View {
         .onChange(of: pickItem) { _, item in
             guard let item = item else { return }
             Task { await loadPhoto(item) }
+        }
+        .sheet(isPresented: $showAnalysis) {
+            AnalysisSheet(a: m, b: m === a ? b : a) { f in seekAll(f) }
         }
         .fileImporter(isPresented: $showFiles, allowedContentTypes: [.movie, .quickTimeMovie, .mpeg4Movie]) { result in
             if case .success(let url) = result { loadFile(url) }
@@ -120,6 +124,9 @@ struct ContentView: View {
                 }
             }
             .overlay(alignment: .bottomTrailing) { zoomBar }
+            .overlay(alignment: .topLeading) {
+                if tool == .spin { SpinPanel(m: m).padding(8).padding(.top, 24) }
+            }
         }
         .frame(maxHeight: .infinity)
     }
@@ -167,6 +174,7 @@ struct ContentView: View {
                 RepeatButton(title: "+10") { stepAll(10) }
             }
             if !big {
+                analysisRow
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(speeds.indices, id: \.self) { i in
@@ -203,6 +211,32 @@ struct ContentView: View {
             }
         }
         .padding(.bottom, 6)
+    }
+
+    private var analysisRow: some View {
+        HStack(spacing: 6) {
+            Button {
+                if m.analysis == nil && !m.analyzing { m.analyze() }
+                showAnalysis = true
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "figure.basketball")
+                    if m.analyzing {
+                        Text("분석 중 \(Int(m.analysisProgress * 100))%")
+                    } else {
+                        Text(m.analysis == nil ? "슈팅 분석" : "분석 결과")
+                    }
+                }
+                .bold()
+                .frame(maxWidth: .infinity, minHeight: 40)
+                .background(brandOrange, in: RoundedRectangle(cornerRadius: 10))
+                .foregroundStyle(Color.black)
+            }
+            .disabled(!m.loaded)
+            if m.analysis != nil {
+                chip("스켈레톤", on: m.showSkeleton) { m.showSkeleton.toggle() }
+            }
+        }
     }
 
     private var readout: some View {

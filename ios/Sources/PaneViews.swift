@@ -46,6 +46,15 @@ struct DrawingLayer: View {
             Canvas { ctx, sz in
                 let all = m.shapes + (draft.map { [$0] } ?? [])
                 for s in all { draw(s, ctx: ctx, size: sz) }
+                for (i, mk) in m.spinMarks.enumerated() {
+                    let c = CGPoint(x: mk.p.x * sz.width, y: mk.p.y * sz.height)
+                    let on = mk.frame == m.frame
+                    let r: CGFloat = on ? 12 : 7
+                    ctx.stroke(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r)),
+                               with: .color(on ? brandGreen : brandGreen.opacity(0.4)), lineWidth: 3)
+                    ctx.draw(Text(i == 0 ? "1" : "2").font(.system(size: 13, weight: .bold)).foregroundColor(brandGreen),
+                             at: CGPoint(x: c.x + r + 8, y: c.y - r), anchor: .center)
+                }
             }
             .contentShape(Rectangle())
             .gesture(drawGesture(size), including: tool == .pan ? .none : .all)
@@ -82,6 +91,8 @@ struct DrawingLayer: View {
                         m.shapes.append(d)
                         draft = nil
                     }
+                case .spin:
+                    m.addSpinMark(p)
                 case .pan:
                     break
                 }
@@ -126,8 +137,11 @@ struct PaneView: View {
                 Color.black
                 if m.loaded {
                     ZStack {
-                        VideoLayerView(player: m.player)
-                            .scaleEffect(x: m.flip ? -1 : 1, y: 1)
+                        ZStack {
+                            VideoLayerView(player: m.player)
+                            SkeletonOverlay(m: m)
+                        }
+                        .scaleEffect(x: m.flip ? -1 : 1, y: 1)
                         DrawingLayer(m: m, tool: tool)
                     }
                     .frame(width: fit.width * m.zoom, height: fit.height * m.zoom)

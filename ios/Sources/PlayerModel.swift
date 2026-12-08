@@ -5,7 +5,7 @@ let brandOrange = Color(red: 232 / 255, green: 116 / 255, blue: 42 / 255)
 let brandGreen = Color(red: 43 / 255, green: 212 / 255, blue: 92 / 255)
 
 enum Tool: String, CaseIterable, Identifiable {
-    case pan, line, angle, pen
+    case pan, line, angle, pen, spin
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -13,6 +13,7 @@ enum Tool: String, CaseIterable, Identifiable {
         case .line: return "직선"
         case .angle: return "각도"
         case .pen: return "펜"
+        case .spin: return "회전 측정"
         }
     }
 }
@@ -21,6 +22,11 @@ struct DrawShape: Identifiable {
     let id = UUID()
     var kind: Tool
     var pts: [CGPoint] // normalized 0...1 in video space
+}
+
+struct SpinMark {
+    var frame: Int
+    var p: CGPoint
 }
 
 struct Marker: Identifiable {
@@ -52,6 +58,17 @@ final class PlayerModel: ObservableObject {
     @Published var loopB: Int?
     @Published var loopOn = false
     @Published var rate: Float = 1
+
+    // shooting analysis
+    var url: URL?
+    @Published var analysis: ShotAnalysis?
+    @Published var analyzing = false
+    @Published var analysisProgress: Double = 0
+    @Published var analysisError: String?
+    @Published var showSkeleton = true
+    @Published var spinMarks: [SpinMark] = []
+    @Published var spinRotations = 1
+    private var analysisTask: Task<Void, Never>?
 
     private var timeObserver: Any?
     private var statusObserver: NSKeyValueObservation?
@@ -110,6 +127,13 @@ final class PlayerModel: ObservableObject {
                 self?.tick(t)
             }
             title = name
+            self.url = url
+            analysisTask?.cancel()
+            analysis = nil
+            analyzing = false
+            analysisError = nil
+            spinMarks = []
+            spinRotations = 1
             frame = 0
             markers = []
             shapes = []
@@ -185,6 +209,66 @@ final class PlayerModel: ObservableObject {
     func setRate(_ r: Float) {
         rate = r
         if isPlaying { player.rate = r }
+    }
+
+    // MARK: shooting analysis
+
+    func analyze() {
+        guard loaded, let url = url else { return }
+        analysisTask?.cancel()
+        analyzing = true
+        analysisError = nil
+        analysisProgress = 0
+        var range = 0...lastFrame
+        if let a = loopA, let b = loopB, a != b { range = min(a, b)...max(a, b) }
+        let fps = self.fps, size = videoSize
+        analysisTask = Task { [weak self] in
+            do {
+                let r = try await ShotAnalyzer.run(url: url, fps: fps, range: range, videoSize: size) { p in
+                    Task { @MainActor in self?.analysisProgress = p }
+                }
+                await MainActor.run {
+                    guard let self = self else { return }
+                    self.analysis = r
+                    self.analyzing = false
+                    self.applyPhaseMarkers()
+                }
+            } catch is CancellationError {
+            } catch {
+                await MainActor.run {
+                    self?.analysisError = error.localizedDescription
+                    self?.analyzing = false
+                }
+            }
+        }
+    }
+
+    private func applyPhaseMarkers() {
+        guard let r = analysis else { return }
+        let names: [Phase: String] = [.dip: "Dip", .set: "Set point", .release: "Release", .land: "Land"]
+        markers.removeAll { names.values.contains($0.name) }
+        for (ph, n) in names {
+            if let f = r.phases[ph] { markers.append(Marker(name: n, frame: f)) }
+        }
+        markers.sort { $0.frame < $1.frame }
+    }
+
+    func addSpinMark(_ p: CGPoint) {
+        if spinMarks.count >= 2 { spinMarks.removeAll() }
+        spinMarks.append(SpinMark(frame: frame, p: p))
+    }
+
+    var spin: SpinResult? {
+        guard spinMarks.count == 2 else { return nil }
+        let d = abs(spinMarks[1].frame - spinMarks[0].frame)
+        guard d > 0 else { return nil }
+        var tilt: Double?
+        if let l = shapes.last(where: { $0.kind == .line }), l.pts.count == 2 {
+            let dx = Double((l.pts[1].x - l.pts[0].x) * videoSize.width)
+            let dy = Double((l.pts[1].y - l.pts[0].y) * videoSize.height)
+            tilt = atan2(abs(dy), abs(dx)) * 180 / Double.pi
+        }
+        return SpinResult(rps: Double(spinRotations) * fps / Double(d), frames: d, rotations: spinRotations, axisTilt: tilt)
     }
 
     func addMarker(_ name: String) {
