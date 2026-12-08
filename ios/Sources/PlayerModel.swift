@@ -276,7 +276,7 @@ final class PlayerModel: ObservableObject {
 
     private func applyPhaseMarkers() {
         guard let r = analysis else { return }
-        let names: [Phase: String] = [.dip: "Dip", .set: "Set point", .release: "Release", .land: "Land"]
+        let names: [Phase: String] = [.catchBall: "Catch", .dip: "Dip", .set: "Set point", .release: "Release", .land: "Land"]
         markers.removeAll { names.values.contains($0.name) }
         for (ph, n) in names {
             if let f = r.phases[ph] { markers.append(Marker(name: n, frame: f)) }

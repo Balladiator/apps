@@ -39,6 +39,7 @@ enum J: String, CaseIterable, Hashable {
 typealias Pose = [J: CGPoint]
 
 enum Phase: String, CaseIterable {
+    case catchBall = "Catch"
     case dip = "Dip"
     case load = "Load"
     case set = "Set point"
@@ -48,6 +49,7 @@ enum Phase: String, CaseIterable {
 
     var ko: String {
         switch self {
+        case .catchBall: return "캐치"
         case .dip: return "딥"
         case .load: return "최대 굽힘"
         case .set: return "셋포인트"
@@ -371,6 +373,26 @@ enum ShotAnalyzer {
         var loadI = (l0...release).filter { !knee[$0].isNaN }.min { knee[$0] < knee[$1] } ?? dipI
         if let f = overrides[.load] { loadI = min(idx(f), release) }
 
+        // catch: start of the stretch (ending at the dip) where both hands are on the ball
+        let posesV = a.poses, aspV = a.aspect
+        func handGap(_ i: Int) -> CGFloat? {
+            guard let l = posesV[i][.lWr], let r = posesV[i][.rWr] else { return nil }
+            return hypot((l.x - r.x) * aspV, l.y - r.y)
+        }
+        var catchI: Int?
+        if let f = overrides[.catchBall] {
+            catchI = min(idx(f), dipI)
+        } else {
+            let c0 = max(0, dipI - Int(1.5 / dt))
+            var i = dipI, misses = 0, found = false
+            while i > c0 {
+                if let g = handGap(i - 1), g < bodyH * 0.16 { misses = 0 }
+                else { misses += 1; if misses > 1 { found = true; break } }
+                i -= 1
+            }
+            if found, let g = handGap(dipI), g < bodyH * 0.16 { catchI = min(dipI, i + 1) }
+        }
+
         // jump: feet leave the floor
         let thr = bodyH * 0.03
         var apexI: Int?
@@ -384,6 +406,7 @@ enum ShotAnalyzer {
         if let f = overrides[.land] { landI = max(idx(f), release) }
 
         func vf(_ i: Int) -> Int { a.frames[i] }
+        if let c = catchI { a.phases[.catchBall] = vf(c) }
         a.phases[.dip] = vf(dipI)
         a.phases[.load] = vf(loadI)
         a.phases[.set] = vf(setI)
@@ -544,6 +567,10 @@ enum ShotAnalyzer {
             }
         }
         nm.fps = a.fps
+        if let c = catchI {
+            nm.catchToRelease = ms(vf(release) - vf(c))
+            nm.catchManual = overrides[.catchBall] != nil
+        }
 
         a.num = nm
         a.assessment = ShotAssessor.assess(nm)

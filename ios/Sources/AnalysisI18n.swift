@@ -4,6 +4,7 @@ import Charts
 extension Phase {
     func name(_ L: Lang) -> String {
         switch self {
+        case .catchBall: return L.t("캐치", "接球", "Catch")
         case .dip: return L.t("딥", "下蹲", "Dip")
         case .load: return L.t("최대 굽힘", "最大屈膝", "Load")
         case .set: return L.t("셋포인트", "举球点", "Set point")
@@ -47,8 +48,8 @@ struct AnalysisSheetL: View {
                         Text(err).foregroundStyle(.red)
                         Button(L.t("다시 분석", "重新分析", "Retry")) { a.analyze() }
                     } else if let r = a.analysis {
-                        let asm = ShotAssessor.assess(r.num, lang: L)
-                        AssessmentViewL(a: asm, other: b.analysis.map { ShotAssessor.assess($0.num, lang: L) }, L: L)
+                        let asm = ShotAssessor.assess(nums(a, r), lang: L)
+                        AssessmentViewL(a: asm, other: b.analysis.map { ShotAssessor.assess(nums(b, $0), lang: L) }, L: L)
                         phases(r)
                         chart(r)
                         reportSection(r, asm)
@@ -80,7 +81,7 @@ struct AnalysisSheetL: View {
                     Button(L.t("자동값으로", "恢复自动", "Reset")) { a.resetPhases(); report = nil }.font(.caption)
                 }
             }
-            ForEach([Phase.dip, .set, .release, .land], id: \.self) { ph in
+            ForEach([Phase.catchBall, .dip, .set, .release, .land], id: \.self) { ph in
                 if let f = r.phases[ph] {
                     HStack(spacing: 8) {
                         Text(ph.name(L) + (a.phaseOverrides[ph] != nil ? " •" : ""))
@@ -164,7 +165,7 @@ struct AnalysisSheetL: View {
             }
             Button {
                 let card = ReportCardL(r: r, asm: asm, title: a.title, spin: a.spin,
-                                       compare: b.analysis.map { ShotAssessor.assess($0.num, lang: L) }, L: L)
+                                       compare: b.analysis.map { ShotAssessor.assess(nums(b, $0), lang: L) }, L: L)
                 let renderer = ImageRenderer(content: card)
                 renderer.scale = 1
                 report = renderer.uiImage
@@ -176,6 +177,13 @@ struct AnalysisSheetL: View {
             }
         }
     }
+}
+
+/// Shot numbers plus the manually measured spin of that player.
+func nums(_ m: PlayerModel, _ r: ShotAnalysis) -> ShotNumbers {
+    var n = r.num
+    n.spinRps = m.spin?.rps
+    return n
 }
 
 func flowColor(_ level: Int) -> Color {

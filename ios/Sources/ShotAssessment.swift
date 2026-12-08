@@ -47,6 +47,9 @@ struct ShotNumbers {
     var ftDropFast = false         // arm dropped abruptly after the follow-through
     var wristSnap: Double?         // deg of wrist flexion after release (hand pose)
     var fps: Double = 30
+    var catchToRelease: Int?       // ms from catch (both hands on the ball) to release
+    var catchManual = false
+    var spinRps: Double?           // from the manual spin marks, if measured
 }
 
 /// Rhythm / follow-through line: name, value, verdict (good / ok / bad).
@@ -293,8 +296,26 @@ enum ShotAssessor {
             }
         }
 
-        // ---- rhythm, follow-through style, effort
+        // ---- catch → release, rhythm, follow-through style, touch, effort
         var flow: [FlowRow] = []
+        if let c = n.catchToRelease {
+            let lv = c < 600 ? 0 : (c <= 800 ? 1 : 2)
+            flow.append(FlowRow(name: L.t("캐치 → 릴리스", "接球 → 出手", "Catch → release"),
+                                value: "\(c)ms" + (n.catchManual ? "" : L.t(" (자동)", "（自动）", " (auto)")),
+                                verdict: [L.t("릴리스 빠름", "出手快", "Quick release"), L.t("보통", "一般", "Average"), L.t("릴리스 느림", "出手慢", "Slow release")][lv],
+                                level: lv))
+            if lv == 0 {
+                good.append(L.t("캐치 후 \(c)ms 만에 릴리스합니다. 빠른 캐치앤슛 타이밍입니다.", "接球后\(c)ms出手，属于快速接球投篮节奏。", "Releases \(c) ms after the catch: a quick catch-and-shoot."))
+            } else if lv == 2 {
+                fixes.append(L.t("캐치 후 릴리스까지 \(c)ms 걸립니다 (빠름 기준 600ms 미만). 캐치 전에 발을 준비하고, 캐치와 동시에 딥이 시작되도록 연결하세요.",
+                                 "接球到出手用时\(c)ms（快速标准为600ms以内）。接球前先准备好脚步，接球的同时开始下蹲。",
+                                 "\(c) ms from catch to release (quick is under 600 ms). Have the feet ready before the catch and start the dip as the ball arrives."))
+            }
+        } else {
+            flow.append(FlowRow(name: L.t("캐치 → 릴리스", "接球 → 出手", "Catch → release"), value: "—",
+                                verdict: L.t("캐치 지점 수동 지정 필요", "需手动指定接球帧", "Mark the catch frame"), level: -1))
+        }
+
         var effortScore = 0
         var effortWhy: [String] = []
         let lowFps = n.fps < 50
@@ -363,6 +384,38 @@ enum ShotAssessor {
                                  "出手后随球只保持\(h)ms就放下。保持压腕姿势直到落地。",
                                  "The follow-through is held for only \(h) ms. Keep the arm up with the wrist flexed until you land."))
             }
+        }
+
+        // shooting touch
+        var soft: [String] = [], hard: [String] = []
+        if let snap = n.wristSnap {
+            if snap >= 35 { soft.append(L.t("손목 스냅", "压腕充分", "wrist snap")) }
+            else if snap <= 15 { hard.append(L.t("스냅 약함", "压腕不足", "weak snap")) }
+        } else if styleLevel == 2 { hard.append(L.t("밀어쏘기", "推投", "push release")) }
+        if let h = n.ftHold {
+            if n.ftDropFast || h < 120 { hard.append(L.t("팔로스루 끊김", "随球中断", "cut-off follow-through")) }
+            else if h >= 250 { soft.append(L.t("팔로스루 유지", "随球保持", "held follow-through")) }
+        }
+        if rhythmLevel == 0 { soft.append(L.t("매끄러운 리듬", "节奏流畅", "smooth rhythm")) }
+        else if rhythmLevel == 2 { hard.append(L.t("리듬 끊김", "节奏卡顿", "choppy rhythm")) }
+        if let rps = n.spinRps {
+            if (1.8...3.2).contains(rps) { soft.append(L.t("적정 백스핀", "后旋适中", "good backspin")) }
+            else if rps < 1.2 { hard.append(L.t("회전 부족", "旋转不足", "little spin")) }
+        }
+        if let arm = n.armAngle, arm < 55 { hard.append(L.t("낮은 팔 각도", "手臂角度低", "flat arm angle")) }
+        let tScore = soft.count - hard.count
+        let tLevel = tScore >= 2 ? 0 : (tScore <= -1 ? 2 : 1)
+        let tBasis = (soft.map { "+" + $0 } + hard.map { "−" + $0 }).joined(separator: ", ")
+        flow.append(FlowRow(name: L.t("슈팅 터치", "投篮手感", "Shooting touch"),
+                            value: tBasis.isEmpty ? "—" : tBasis,
+                            verdict: [L.t("부드러움", "柔和", "Soft"), L.t("보통", "一般", "Average"), L.t("딱딱함", "偏硬", "Stiff")][tLevel],
+                            level: tLevel))
+        if tLevel == 2 {
+            fixes.append(L.t("슈팅 터치가 딱딱한 편입니다 (\(hard.joined(separator: ", "))). 손가락 끝으로 볼을 굴려 보내고, 손목 스냅 후 팔로스루를 착지까지 유지하세요.",
+                             "投篮手感偏硬（\(hard.joined(separator: "、"))）。用指尖把球拨出去，压腕后保持随球直到落地。",
+                             "The touch is stiff (\(hard.joined(separator: ", "))). Roll the ball off the fingertips, snap the wrist and hold the follow-through until you land."))
+        } else if tLevel == 0 {
+            good.append(L.t("슈팅 터치가 부드럽습니다.", "投篮手感柔和。", "The shooting touch is soft."))
         }
 
         // effort

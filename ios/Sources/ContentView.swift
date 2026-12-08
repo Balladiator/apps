@@ -235,7 +235,7 @@ struct ContentView: View {
             .disabled(!m.loaded)
             if m.analysis != nil {
                 Menu {
-                    ForEach([Phase.dip, .set, .release, .land], id: \.self) { ph in
+                    ForEach([Phase.catchBall, .dip, .set, .release, .land], id: \.self) { ph in
                         Button("현재 프레임 f\(m.frame) → \(ph.name(.ko))") { m.setPhase(ph, to: m.frame) }
                     }
                     if !m.phaseOverrides.isEmpty {
