@@ -34,7 +34,7 @@ jobs:
           xcodebuild -version
           xcodebuild -project BalladiatorPlayer.xcodeproj -target BalladiatorPlayer -configuration Release -sdk iphoneos \
             SYMROOT=$PWD/build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tee build.log | grep -E "error:|warning: unre|BUILD" || true
-          test -d build/Release-iphoneos/BalladiatorPlayer.app || { grep -E "error" build.log | head -60; exit 1; }
+          test -f build/Release-iphoneos/BalladiatorPlayer.app/BalladiatorPlayer || { grep -E "error" build.log | head -60; exit 1; }
           mkdir -p Payload && cp -R build/Release-iphoneos/BalladiatorPlayer.app Payload/
           zip -qr BalladiatorPlayer.ipa Payload
           ls -la BalladiatorPlayer.ipa
