@@ -1,0 +1,73 @@
+name: Build iOS timer
+on:
+  push:
+    branches: [main]
+    paths: ['timer/**', '.github/workflows/timer.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: ios-timer
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - name: Logo and app icon
+        working-directory: timer
+        run: |
+          set -e
+          mkdir -p Resources/Assets.xcassets/AppIcon.appiconset
+          curl -fsSL https://balladiator.github.io/apps/video/logo.png -o Resources/logo.png
+          cat > /tmp/icon.swift <<'SWIFT'
+          import AppKit
+          let S: CGFloat = 1024
+          let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1024, pixelsHigh: 1024, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+          NSGraphicsContext.saveGraphicsState()
+          NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+          NSColor.black.setFill(); NSRect(x: 0, y: 0, width: S, height: S).fill()
+          if let logo = NSImage(contentsOfFile: "Resources/logo.png") {
+            let w: CGFloat = 640; let h = w * logo.size.height / logo.size.width
+            logo.draw(in: NSRect(x: (S - w) / 2, y: S - 210 - h, width: w, height: h))
+          }
+          let font = NSFont.systemFont(ofSize: 430, weight: .semibold, width: .condensed)
+          let str = NSAttributedString(string: "60:00", attributes: [.font: font, .foregroundColor: NSColor.white])
+          let sz = str.size()
+          str.draw(at: NSPoint(x: (S - sz.width) / 2, y: (S - sz.height) / 2 - 80))
+          NSGraphicsContext.restoreGraphicsState()
+          try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: "Resources/Assets.xcassets/AppIcon.appiconset/icon.png"))
+          SWIFT
+          swift /tmp/icon.swift || { curl -fsSL https://balladiator.github.io/apps/video/icon512.png -o /tmp/i.png && sips -z 1024 1024 /tmp/i.png --out Resources/Assets.xcassets/AppIcon.appiconset/icon.png; }
+          echo '{"info":{"author":"xcode","version":1}}' > Resources/Assets.xcassets/Contents.json
+          echo '{"images":[{"filename":"icon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],"info":{"author":"xcode","version":1}}' > Resources/Assets.xcassets/AppIcon.appiconset/Contents.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TimerIcon
+          path: timer/Resources/Assets.xcassets/AppIcon.appiconset/icon.png
+      - name: Generate Xcode project
+        working-directory: timer
+        run: brew install xcodegen && xcodegen generate
+      - name: Build (unsigned)
+        working-directory: timer
+        run: |
+          set -o pipefail
+          xcodebuild -version
+          xcodebuild -project BalladiatorTimer.xcodeproj -target BalladiatorTimer -configuration Release -sdk iphoneos \
+            SYMROOT=$PWD/build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tee build.log | grep -E "error:|BUILD" || true
+          test -f build/Release-iphoneos/BalladiatorTimer.app/BalladiatorTimer || { grep -E "error" build.log | head -60; exit 1; }
+          mkdir -p Payload && cp -R build/Release-iphoneos/BalladiatorTimer.app Payload/
+          zip -qr BalladiatorTimer.ipa Payload
+          ls -la BalladiatorTimer.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BalladiatorTimer-ipa
+          path: timer/BalladiatorTimer.ipa
+          retention-days: 30
+      - name: Publish to release (timer-latest)
+        working-directory: timer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view timer-latest -R ${{ github.repository }} >/dev/null 2>&1 || gh release create timer-latest -R ${{ github.repository }} --title "Balladiator Timer (latest)" --notes "Auto-built unsigned ipa for AltStore/SideStore"
+          gh release upload timer-latest BalladiatorTimer.ipa -R ${{ github.repository }} --clobber
